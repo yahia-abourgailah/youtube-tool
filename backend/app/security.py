@@ -11,6 +11,7 @@ short-lived signed URL from ``signed_url`` instead of carrying the key itself.
 import hashlib
 import hmac
 import os
+import re
 import time
 from typing import Optional
 
@@ -19,7 +20,7 @@ from starlette.responses import JSONResponse
 
 PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json"}
 SIGNED_URL_TTL_SECONDS = 300
-SIGNABLE_PATH_PREFIX = "/api/"
+SIGNABLE_PATH = re.compile(r"/api/(chunks/[^/]+/audio|export/download|export/csv)")
 MAX_EXPIRES_DIGITS = 12
 
 
@@ -34,11 +35,11 @@ def _signature(path: str, expires: int, key: str) -> str:
 def signed_url(url: str, key: str, now: Optional[float] = None) -> str:
     """Return ``url`` with an expiry and a signature bound to its path.
 
-    Raises ValueError for anything that is not an API path.
+    Raises ValueError for any path outside SIGNABLE_PATH (audio and export downloads).
     """
     path = url.split("?", 1)[0]
-    if not path.startswith(SIGNABLE_PATH_PREFIX):
-        raise ValueError("Only API paths can be signed")
+    if not SIGNABLE_PATH.fullmatch(path):
+        raise ValueError("Only audio and export download paths can be signed")
     expires = int(time.time() if now is None else now) + SIGNED_URL_TTL_SECONDS
     separator = "&" if "?" in url else "?"
     return f"{url}{separator}expires={expires}&signature={_signature(path, expires, key)}"
@@ -47,7 +48,7 @@ def signed_url(url: str, key: str, now: Optional[float] = None) -> str:
 def signature_valid(path: str, expires: Optional[str], signature: Optional[str], key: str,
                     now: Optional[float] = None) -> bool:
     """True when ``signature`` was issued for ``path`` and has not expired."""
-    if not expires or not signature or not (expires.isascii() and expires.isdigit()) or len(expires) > MAX_EXPIRES_DIGITS:
+    if not SIGNABLE_PATH.fullmatch(path) or not expires or not signature or not (expires.isascii() and expires.isdigit()) or len(expires) > MAX_EXPIRES_DIGITS:
         return False
     if int(expires) < (time.time() if now is None else now):
         return False

@@ -324,8 +324,12 @@ def test_signed_url_expires_and_only_signs_api_paths():
     assert not security.signature_valid(path, "not-a-number", params["signature"], API_KEY, now=NOW)
     assert not security.signature_valid(path, "9" * 5000, params["signature"], API_KEY, now=NOW)
     assert not security.signature_valid(path, params["expires"], "مفتاح", API_KEY, now=NOW)
-    with pytest.raises(ValueError):
-        security.signed_url("/docs", API_KEY)
+    for unsignable in ("/docs", "/api/signed-url", "/api/videos/", "/api/chunks/a/audio/../../videos"):
+        with pytest.raises(ValueError):
+            security.signed_url(unsignable, API_KEY)
+    forged_expiry = str(int(NOW) + 60)
+    forged = security._signature("/api/signed-url", int(forged_expiry), API_KEY)
+    assert not security.signature_valid("/api/signed-url", forged_expiry, forged, API_KEY, now=NOW)
 
 
 def test_pause_free_speech_is_capped_at_the_quietest_point():
