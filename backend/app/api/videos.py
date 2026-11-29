@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from .. import models, schemas, database
@@ -64,11 +64,19 @@ def read_videos(
         "pages": pages
     }
 
+def _requeueable():
+    """Failed videos, plus pending ones with no live Celery task."""
+    return or_(
+        models.Video.status == "failed",
+        and_(models.Video.status == "pending", models.Video.celery_task_id == None),
+    )
+
+
 @router.post("/retry-all")
 def retry_all_videos(db: Session = Depends(database.get_db)):
     # Only retry failed and pending videos — never re-download completed videos
     # as that would delete their chunks and destroy transcriptions.
-    videos = db.query(models.Video).filter(models.Video.status.in_(["failed", "pending"])).all()
+    videos = db.query(models.Video).filter(_requeueable()).all()
     triggered_count = 0
     for video in videos:
         try:
@@ -82,7 +90,7 @@ def retry_all_videos(db: Session = Depends(database.get_db)):
 @router.post("/retry-failed")
 def retry_failed_videos(db: Session = Depends(database.get_db)):
     # Support retrying both failed and pending videos (as promised in the UI)
-    videos = db.query(models.Video).filter(models.Video.status.in_(["failed", "pending"])).all()
+    videos = db.query(models.Video).filter(_requeueable()).all()
     logger.info(f"Retry failed/pending: Found {len(videos)} videos in list")
 
     triggered_count = 0
@@ -106,6 +114,8 @@ def retry_video(video_id: int, force: bool = False, db: Session = Depends(databa
             status_code=400,
             detail="Video is already completed. Re-downloading deletes its chunks and transcripts; pass force=true to confirm.",
         )
+    if video.status == "pending" and video.celery_task_id:
+        raise HTTPException(status_code=409, detail="Video is already queued.")
     job = queue_video_download(db, video)
     return {"message": "Retry triggered", "task_id": job.celery_task_id, "job_id": job.id}
 
@@ -130,10 +140,15 @@ def stop_video_task(video_id: int, db: Session = Depends(database.get_db)):
     return {"message": "Task stopped (force cleared)"}
 
 @router.post("/{video_id}/reset")
-def reset_video(video_id: int, db: Session = Depends(database.get_db)):
+def reset_video(video_id: int, force: bool = False, db: Session = Depends(database.get_db)):
     video = db.query(models.Video).filter(models.Video.id == video_id).first()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
+    if video.status == "completed" and not force:
+        raise HTTPException(
+            status_code=400,
+            detail="Video is already completed. Resetting re-downloads it and deletes its chunks and transcripts; pass force=true to confirm.",
+        )
     
     video.status = "pending"
     video.celery_task_id = None

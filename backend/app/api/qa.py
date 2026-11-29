@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import os
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from .. import models, database
 from ..utils import paths, qa
 
 router = APIRouter()
+MAX_SAMPLE_LIMIT = 1000
 
 
 @router.get("/report")
@@ -17,7 +18,7 @@ def qa_report(
     min_chars: int = 2,
     min_chars_per_second: float = 0.3,
     max_chars_per_second: float = 25.0,
-    sample_limit: int = 50,
+    sample_limit: int = Query(50, ge=0, le=MAX_SAMPLE_LIMIT),
     db: Session = Depends(database.get_db),
 ):
     """Scan the dataset and report quality problems without modifying anything."""

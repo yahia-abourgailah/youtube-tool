@@ -38,6 +38,31 @@ def load_audio_as_tensor(audio_path: str, sampling_rate: int = 16000):
     logger.info(f"[PID {pid}] load_audio_as_tensor FINISHED for {audio_path}")
     return tensor
 
+HARD_CUT_SEARCH_MS = 3000
+HARD_CUT_FRAME_MS = 20
+
+
+def split_at_quietest_points(audio: AudioSegment, start: int, end: int, max_chunk_len: int) -> List[tuple]:
+    """Cut ``[start, end)`` (milliseconds) into pieces no longer than ``max_chunk_len``.
+
+    Last resort for speech with no pause: each cut lands on the quietest frame in
+    the final stretch before the limit, so it falls between words where possible.
+    """
+    search_ms = min(HARD_CUT_SEARCH_MS, max_chunk_len // 2)
+    pieces = []
+    cursor = start
+    while end - cursor > max_chunk_len:
+        window_start = cursor + max_chunk_len - search_ms
+        window = audio[window_start:cursor + max_chunk_len]
+        offsets = range(0, max(len(window) - HARD_CUT_FRAME_MS, 1), HARD_CUT_FRAME_MS)
+        quietest = min(offsets, key=lambda offset: window[offset:offset + HARD_CUT_FRAME_MS].rms)
+        cut = window_start + quietest + HARD_CUT_FRAME_MS // 2
+        pieces.append((cursor, cut))
+        cursor = cut
+    pieces.append((cursor, end))
+    return pieces
+
+
 def split_audio_on_vad(
     audio_path: str,
     output_dir: str,
@@ -101,8 +126,8 @@ def split_audio_on_vad(
             return []
 
         # Speech that runs longer than max_chunk_len without a VAD-level pause is split
-        # at shorter pauses (breaths between words). We never cut inside speech: if a
-        # segment has no pause at all, it is kept whole even if it is long.
+        # at shorter pauses (breaths between words). A piece that is still too long is
+        # cut at its quietest points so no chunk exceeds max_chunk_len.
         def split_long_segment(seg_start, seg_end):
             seg_audio = audio[seg_start:seg_end]
             pauses = silence.detect_silence(
@@ -118,7 +143,11 @@ def split_audio_on_vad(
                 pieces.append((cursor, p_start))
                 cursor = p_end
             pieces.append((cursor, seg_end))
-            return pieces
+            return [
+                capped
+                for piece_start, piece_end in pieces
+                for capped in split_at_quietest_points(audio, piece_start, piece_end, max_chunk_len)
+            ]
 
         speech_ranges = []
         for start, end in nonsilent_ranges:
@@ -187,7 +216,7 @@ def split_audio_on_vad(
         return processed_chunks
     except Exception as e:
         logger.error(f"Error splitting audio for {video_id}: {e}")
-        return []
+        raise
 
 # Alias for backwards compatibility
 split_audio_on_silence = split_audio_on_vad

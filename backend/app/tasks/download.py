@@ -2,7 +2,7 @@ import os
 from sqlalchemy.exc import IntegrityError
 import uuid
 import redis
-from sqlalchemy import or_, and_
+from sqlalchemy import or_, and_, func
 from ..celery_app import celery_app
 from .. import models, database
 from ..utils import youtube, logging as activity_log, slack, settings as settings_util, paths
@@ -29,6 +29,7 @@ SKIP_AUTO_RETRY_MARKERS = (
     "members-only",
     "removed by the uploader",
 )
+PERMANENT_FAILURE_PREFIX = "Video unavailable"
 
 @celery_app.task(bind=True)
 def process_channel_task(self, channel_id: int):
@@ -230,8 +231,16 @@ def download_video_task(self, video_id: int):
             except Exception as pause_err:
                 logger.error(f"Failed to execute system pause: {pause_err}")
 
-        # Use local video_id variable for logging if video object is detached
         logger.error(f"Error downloading video {video_id}: {e}")
+        if isinstance(e, VideoUnavailable) and 'video' in locals() and video:
+            video.status = "failed"
+            video.error_message = f"{PERMANENT_FAILURE_PREFIX}: {error_str}"
+            activity_log.log_activity(db, f"Download skipped, video is unavailable: {error_str}", video_id=video_id, level="error")
+            job = db.query(models.Job).filter(models.Job.celery_task_id == self.request.id).first()
+            if job:
+                job.status = "failed"
+            db.commit()
+            return video.error_message
         # Re-query inside the error handler if we need to update status, 
         # or use the already fetched object if expire_on_commit is False.
         # However, to be extra safe, we ensure the object is still bound.
@@ -288,6 +297,24 @@ def download_video_task(self, video_id: int):
     return f"Downloaded video {video_id}"
 
 
+def auto_retry_candidate_ids(db) -> list[int]:
+    """Ids of videos the auto-retry sweep may re-queue, oldest first.
+
+    Videos whose error carries a SKIP_AUTO_RETRY_MARKERS entry are excluded in SQL,
+    so they can never crowd retryable videos out of a sweep.
+    """
+    error = func.lower(func.coalesce(models.Video.error_message, ""))
+    query = db.query(models.Video.id).filter(
+        or_(
+            models.Video.status == "failed",
+            and_(models.Video.status == "pending", models.Video.celery_task_id == None),
+        )
+    )
+    for marker in SKIP_AUTO_RETRY_MARKERS:
+        query = query.filter(~error.contains(marker))
+    return [row[0] for row in query.order_by(models.Video.created_at.asc()).all()]
+
+
 def queue_channel_process(db, channel: models.Channel) -> models.Job:
     """Create a channel-processing job and dispatch it with a pre-generated task id."""
     task_id = str(uuid.uuid4())
@@ -306,6 +333,8 @@ def queue_channel_process(db, channel: models.Channel) -> models.Job:
         process_channel_task.apply_async(args=[channel.id], task_id=task_id)
     except Exception:
         job.status = "failed"
+        channel.status = "failed"
+        channel.celery_task_id = None
         db.commit()
         raise
     return job
@@ -333,8 +362,11 @@ def queue_video_download(db, video: models.Video) -> models.Job:
 
     try:
         download_video_task.apply_async(args=[video.id], task_id=task_id)
-    except Exception:
+    except Exception as exc:
         job.status = "failed"
+        video.status = "failed"
+        video.celery_task_id = None
+        video.error_message = f"Could not queue download: {exc}"
         db.commit()
         raise
     return job
@@ -363,35 +395,20 @@ def auto_retry_failed_task(self):
         max_rounds = int(os.getenv("AUTO_RETRY_MAX_ROUNDS", "5"))
         batch_size = int(os.getenv("AUTO_RETRY_BATCH_SIZE", "10"))
 
-        candidates = (
-            db.query(models.Video)
-            .filter(
-                or_(
-                    models.Video.status == "failed",
-                    # A pending video with no task id was never queued (or lost its task).
-                    and_(models.Video.status == "pending", models.Video.celery_task_id == None),
-                )
-            )
-            .order_by(models.Video.created_at.asc())
-            .limit(batch_size * 5)
-            .all()
-        )
-
         queued = 0
         skipped = 0
-        for video in candidates:
+        for candidate_id in auto_retry_candidate_ids(db):
             if queued >= batch_size:
                 break
 
-            error = (video.error_message or "").lower()
-            if any(marker in error for marker in SKIP_AUTO_RETRY_MARKERS):
-                skipped += 1
-                continue
-
-            counter_key = f"auto_retry:video:{video.id}"
+            counter_key = f"auto_retry:video:{candidate_id}"
             rounds = int(_redis.get(counter_key) or 0)
             if rounds >= max_rounds:
                 skipped += 1
+                continue
+
+            video = db.get(models.Video, candidate_id)
+            if video is None:
                 continue
 
             _redis.incr(counter_key)

@@ -6,6 +6,8 @@ from typing import List, Dict, Any, Optional
 import json
 import logging
 
+FFMPEG_TIMEOUT_SECONDS = int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "3600"))
+
 logger = logging.getLogger(__name__)
 
 def get_channel_videos(channel_url: str) -> tuple[List[Dict[str, Any]], Optional[str]]:
@@ -57,7 +59,12 @@ def get_channel_videos(channel_url: str) -> tuple[List[Dict[str, Any]], Optional
         return [], None
 
 def download_audio(video_id: str, output_path: str) -> Optional[str]:
-    """Download audio from a YouTube video and convert to WAV."""
+    """Download audio from a YouTube video and convert to WAV.
+
+    Returns None when the video has no audio stream. Any other failure is raised
+    unchanged so the caller can tell bot detection and unavailable videos apart
+    from transient errors.
+    """
     try:
         url = f"https://www.youtube.com/watch?v={video_id}"
         yt = YouTube(url, use_oauth=False, allow_oauth_cache=True)
@@ -81,20 +88,21 @@ def download_audio(video_id: str, output_path: str) -> Optional[str]:
         wav_path = os.path.join(output_path, wav_filename)
 
         logger.info(f"Converting {temp_path} to 16 kHz mono WAV...")
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", temp_path, "-vn", "-ac", "1", "-ar", "16000", wav_path],
-            check=True,
-        )
-        
-        # Clean up temp file
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-            
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", temp_path, "-vn", "-ac", "1", "-ar", "16000", wav_path],
+                check=True,
+                timeout=FFMPEG_TIMEOUT_SECONDS,
+            )
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
         logger.info(f"Successfully downloaded and converted audio to WAV for {video_id}")
         return wav_path
     except Exception as e:
         logger.error(f"Error downloading audio for {video_id}: {str(e)}", exc_info=True)
-        return None
+        raise
 
 def download_transcript(video_id: str, output_path: str) -> Optional[str]:
     """Download Arabic transcript for a YouTube video."""

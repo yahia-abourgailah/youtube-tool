@@ -2,7 +2,7 @@
 
 import logging
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from .. import models
@@ -38,8 +38,8 @@ def delete_video(db: Session, video: models.Video) -> None:
     )
     db.query(models.Job).filter(
         or_(
-            models.Job.entity_id == str(video_pk),
-            models.Job.entity_id == f"video_{video_pk}",
+            and_(models.Job.job_type == "download", models.Job.entity_id == str(video_pk)),
+            and_(models.Job.job_type == "transcription", models.Job.entity_id == f"video_{video_pk}"),
         )
     ).delete(synchronize_session=False)
     db.query(models.AudioChunk).filter(models.AudioChunk.video_id == video_pk).delete(
@@ -68,8 +68,8 @@ def delete_channel(db: Session, channel: models.Channel) -> None:
     )
     db.query(models.Job).filter(
         or_(
-            models.Job.entity_id == str(channel_pk),
-            models.Job.entity_id == f"channel_{channel_pk}",
+            and_(models.Job.job_type == "channel_process", models.Job.entity_id == str(channel_pk)),
+            and_(models.Job.job_type == "transcription", models.Job.entity_id == f"channel_{channel_pk}"),
         )
     ).delete(synchronize_session=False)
     db.delete(channel)

@@ -1,4 +1,5 @@
 import os
+from celery.exceptions import SoftTimeLimitExceeded
 from ..celery_app import celery_app
 from .. import models, database
 from ..utils import audio, logging as activity_log, settings as settings_util, paths
@@ -207,6 +208,21 @@ def split_audio_task(self, video_id: int):
         
     return f"Processed chunks for video {video_id}"
 
+MIN_PIECES_FOR_RESPLIT = 2
+
+
+def _discard_unsplit_pieces(pieces: list, original_path: str) -> None:
+    """Remove the files of a re-split that produced no real split.
+
+    A chunk with no pause comes back as a single piece identical to the original;
+    replacing the original with it would only drop its transcript and ASR metadata.
+    """
+    for piece in pieces:
+        piece_path = piece["file_path"]
+        if piece_path != original_path and os.path.exists(piece_path):
+            os.remove(piece_path)
+
+
 @celery_app.task(bind=True, loglevel="INFO", time_limit=1800, soft_time_limit=1740)
 def reprocess_long_chunks_task(self):
     """Identify and split chunks that exceed the current max_chunk_len."""
@@ -227,7 +243,6 @@ def reprocess_long_chunks_task(self):
         for chunk in long_chunks:
             video_id = chunk.video.video_id
             old_file_path = chunk.file_path
-            old_transcript = chunk.transcript_text
             resolved_old_path = paths.resolve(old_file_path) if old_file_path else None
             
             # Split this specific chunk - filter settings to only allowed kwargs
@@ -239,14 +254,24 @@ def reprocess_long_chunks_task(self):
             
             base_data_dir = paths.data_path()
             
-            new_sub_chunks = audio.split_audio_on_vad(
-                audio_path=resolved_old_path,
-                output_dir=base_data_dir,
-                video_id=f"{chunk.chunk_id}_ref", # Ensure unique prefix
-                channel_id=channel_id,
-                **split_kwargs
-            )
+            try:
+                new_sub_chunks = audio.split_audio_on_vad(
+                    audio_path=resolved_old_path,
+                    output_dir=base_data_dir,
+                    video_id=f"{chunk.chunk_id}_ref",
+                    channel_id=channel_id,
+                    **split_kwargs
+                )
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:
+                logger.error(f"Could not re-split chunk {chunk.chunk_id}: {exc}")
+                continue
             
+            if len(new_sub_chunks) < MIN_PIECES_FOR_RESPLIT:
+                _discard_unsplit_pieces(new_sub_chunks, resolved_old_path)
+                continue
+
             if new_sub_chunks:
                 # Add new sub-chunks
                 for i, c_data in enumerate(new_sub_chunks):
@@ -257,7 +282,7 @@ def reprocess_long_chunks_task(self):
                         duration=c_data["duration"],
                         start_time=chunk.start_time + c_data["start_time"], # Relative offset
                         end_time=chunk.start_time + c_data["end_time"],     # Relative offset
-                        transcript_text=old_transcript # Inherit transcript fragment
+                        transcript_text=""
                     )
                     db.add(new_chunk)
                 

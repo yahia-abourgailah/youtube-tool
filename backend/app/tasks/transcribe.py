@@ -5,6 +5,7 @@ import requests
 import redis
 import io
 import re
+import uuid
 from difflib import SequenceMatcher
 from typing import Optional
 from pydub import AudioSegment, silence
@@ -38,7 +39,61 @@ ASR_TAIL_MATCH = float(os.getenv("ASR_TAIL_MATCH", "0.7"))
 # Failed chunks are retried by the auto-transcription sweep with exponential
 # backoff (15m, 30m, 1h, ...) capped here, so a bad chunk can't hammer the server.
 MAX_BACKOFF_MINUTES = int(os.getenv("AUTO_TRANSCRIBE_MAX_BACKOFF_MINUTES", "360"))
+VIDEO_LOCK_TTL_SECONDS = 24 * 3600
+VIDEO_LOCK_REFRESH_SECONDS = 600
+BACKOFF_STATE_TTL_SECONDS = 7 * 24 * 3600
+FIRST_BACKOFF_MINUTES = 15
 _redis = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+
+
+def _video_lock_key(video_id: int) -> str:
+    return f"transcribe:video:{video_id}"
+
+
+def _video_lock_owner(video_id: int) -> Optional[str]:
+    owner = _redis.get(_video_lock_key(video_id))
+    return owner.decode() if isinstance(owner, bytes) else owner
+
+
+def acquire_video_locks(video_ids, owner: str) -> set:
+    """Lock videos for one transcription task and return the ids it now owns.
+
+    A video already locked by another task is left out, so two tasks never send
+    the same chunks to the ASR server.
+    """
+    owned = set()
+    for video_id in video_ids:
+        acquired = _redis.set(_video_lock_key(video_id), owner, nx=True, ex=VIDEO_LOCK_TTL_SECONDS)
+        if acquired or _video_lock_owner(video_id) == owner:
+            owned.add(video_id)
+    return owned
+
+
+class VideoLockKeeper:
+    """Extends ``owner``'s video locks at most every VIDEO_LOCK_REFRESH_SECONDS.
+
+    Call ``tick()`` from a long-running loop so locks outlive tasks that run past the TTL.
+    """
+
+    def __init__(self, video_ids, owner: str):
+        self.video_ids = video_ids
+        self.owner = owner
+        self.last_refresh = time.monotonic()
+
+    def tick(self) -> None:
+        if time.monotonic() - self.last_refresh < VIDEO_LOCK_REFRESH_SECONDS:
+            return
+        self.last_refresh = time.monotonic()
+        for video_id in self.video_ids:
+            if _video_lock_owner(video_id) == self.owner:
+                _redis.expire(_video_lock_key(video_id), VIDEO_LOCK_TTL_SECONDS)
+
+
+def release_video_locks(video_ids, owner: str) -> None:
+    """Release only the locks held by ``owner``."""
+    for video_id in video_ids:
+        if _video_lock_owner(video_id) == owner:
+            _redis.delete(_video_lock_key(video_id))
 
 
 def wait_for_asr_slot():
@@ -229,16 +284,17 @@ def transcribe_audio_file(file_path: str, chunk_id: int, max_retries: int = 5) -
     if not text or not ASR_TAIL_CHECK or len(segment) < ASR_TAIL_MS + 2000:
         return text, meta
 
-    tail_text = _asr_request(_padded(_tail_clip(segment), ASR_PAD_MS), chunk_id, max_retries, meta_out=meta)
+    tail_text = _asr_request(_padded(_tail_clip(segment), ASR_PAD_MS), chunk_id, max_retries)
     if not tail_text or _tail_covered(text, tail_text):
         return text, meta
 
     logger.info(f"Chunk {chunk_id}: transcript is missing its last words, retrying with other paddings")
     for pad_ms in ASR_RETRY_PADS_MS:
-        retry_text = _asr_request(_padded(segment, pad_ms), chunk_id, max_retries, meta_out=meta)
+        retry_meta: dict = {}
+        retry_text = _asr_request(_padded(segment, pad_ms), chunk_id, max_retries, meta_out=retry_meta)
         if retry_text and _tail_covered(retry_text, tail_text):
             logger.info(f"Chunk {chunk_id}: complete transcript with {pad_ms}ms padding")
-            return retry_text, meta
+            return retry_text, retry_meta
 
     stitched = _stitch(text, tail_text)
     if stitched is None:
@@ -308,6 +364,7 @@ def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = Fa
     Processes chunks in parallel with ThreadPoolExecutor.
     """
     db = database.SessionLocal()
+    owned_video_ids = set()
     try:
         channel = db.query(models.Channel).filter(models.Channel.id == channel_id).first()
         if not channel:
@@ -327,7 +384,9 @@ def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = Fa
                 (models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == "")
             )
 
-        chunks_data = [(c.id, c.file_path) for c in chunks_query.all()]
+        chunk_rows = [(c.id, c.file_path, c.video_id) for c in chunks_query.all()]
+        owned_video_ids = acquire_video_locks({row[2] for row in chunk_rows}, self.request.id)
+        chunks_data = [(cid, path) for cid, path, vid in chunk_rows if vid in owned_video_ids]
 
         if not chunks_data:
             activity_log.log_activity(db, "No chunks to transcribe.", channel_id=channel_id)
@@ -352,7 +411,9 @@ def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = Fa
                 for cid, path in chunks_data
             }
 
+            lock_keeper = VideoLockKeeper(owned_video_ids, self.request.id)
             for future in as_completed(futures):
+                lock_keeper.tick()
                 chunk_id = futures[future]
                 processed += 1
                 try:
@@ -394,6 +455,7 @@ def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = Fa
         return f"Task Failed: {str(e)}"
     finally:
         db.close()
+        release_video_locks(owned_video_ids, self.request.id)
 
 
 @celery_app.task(bind=True)
@@ -407,7 +469,10 @@ def transcribe_videos_task(self, video_ids: list, force_retranscribe: bool = Fal
     # task fails before the counting starts.
     success_count = 0
     fail_count = 0
+    owned_video_ids = set()
+    failed_video_ids = set()
     try:
+        owned_video_ids = acquire_video_locks(video_ids, self.request.id)
         videos = db.query(models.Video).filter(models.Video.id.in_(video_ids)).all()
         if not videos:
             return "No videos found"
@@ -420,14 +485,24 @@ def transcribe_videos_task(self, video_ids: list, force_retranscribe: bool = Fal
         video_titles = ", ".join(v.title or v.video_id for v in videos)
         activity_log.log_activity(db, f"Starting transcription for {len(videos)} video(s): {video_titles[:200]}")
 
-        chunks_query = db.query(models.AudioChunk).join(models.Video).filter(models.Video.id.in_(video_ids))
+        busy_video_ids = set(video_ids) - owned_video_ids
+        if busy_video_ids:
+            activity_log.log_activity(
+                db,
+                f"Skipped {len(busy_video_ids)} video(s) already being transcribed by another task.",
+                level="warning",
+            )
+
+        chunks_query = db.query(models.AudioChunk).join(models.Video).filter(models.Video.id.in_(list(owned_video_ids)))
 
         if not force_retranscribe:
             chunks_query = chunks_query.filter(
                 (models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == "")
             )
 
-        chunks_data = [(c.id, c.file_path) for c in chunks_query.all()]
+        chunk_rows = chunks_query.all()
+        chunks_data = [(c.id, c.file_path) for c in chunk_rows]
+        video_id_by_chunk = {c.id: c.video_id for c in chunk_rows}
 
         if not chunks_data:
             activity_log.log_activity(db, "No chunks to transcribe for selected videos.")
@@ -449,17 +524,21 @@ def transcribe_videos_task(self, video_ids: list, force_retranscribe: bool = Fal
                 for cid, path in chunks_data
             }
 
+            lock_keeper = VideoLockKeeper(owned_video_ids, self.request.id)
             for future in as_completed(futures):
+                lock_keeper.tick()
                 chunk_id = futures[future]
                 processed += 1
                 try:
-                    if future.result():
-                        success_count += 1
-                    else:
-                        fail_count += 1
+                    succeeded = future.result()
                 except Exception as exc:
                     logger.error(f"Chunk {chunk_id} generated an exception: {exc}")
+                    succeeded = False
+                if succeeded:
+                    success_count += 1
+                else:
                     fail_count += 1
+                    failed_video_ids.add(video_id_by_chunk[chunk_id])
 
                 if processed % 50 == 0:
                     logger.info(f"Progress: {processed}/{total} chunks processed. Success: {success_count}, Failed: {fail_count}")
@@ -488,20 +567,27 @@ def transcribe_videos_task(self, video_ids: list, force_retranscribe: bool = Fal
         return f"Task Failed: {str(e)}"
     finally:
         db.close()
-        # Allow the auto-transcription sweep to retry chunks that failed, but
-        # back off exponentially so a permanently failing chunk (silence, music)
-        # is not re-sent to the ASR server every sweep. Progress resets the backoff.
-        for vid in video_ids:
-            _redis.delete(f"transcribe:video:{vid}")
-            attempts_key = f"auto_transcribe:attempts:{vid}"
-            retry_key = f"auto_transcribe:retry_at:{vid}"
-            if fail_count:
-                attempts = _redis.incr(attempts_key)
-                _redis.expire(attempts_key, 7 * 24 * 3600)
-                delay_minutes = min(15 * (2 ** (attempts - 1)), MAX_BACKOFF_MINUTES)
-                _redis.set(retry_key, time.time() + delay_minutes * 60, ex=7 * 24 * 3600)
-            else:
-                _redis.delete(attempts_key, retry_key)
+        release_video_locks(owned_video_ids, self.request.id)
+        record_transcription_outcome(owned_video_ids, failed_video_ids)
+
+
+def record_transcription_outcome(video_ids, failed_video_ids) -> None:
+    """Back off videos with failed chunks and clear the backoff of the rest.
+
+    The delay doubles per failed attempt (15m, 30m, 1h, ...) up to
+    MAX_BACKOFF_MINUTES, so a permanently failing chunk is not re-sent to the
+    ASR server on every sweep.
+    """
+    for vid in video_ids:
+        attempts_key = f"auto_transcribe:attempts:{vid}"
+        retry_key = f"auto_transcribe:retry_at:{vid}"
+        if vid in failed_video_ids:
+            attempts = _redis.incr(attempts_key)
+            _redis.expire(attempts_key, BACKOFF_STATE_TTL_SECONDS)
+            delay_minutes = min(FIRST_BACKOFF_MINUTES * (2 ** (attempts - 1)), MAX_BACKOFF_MINUTES)
+            _redis.set(retry_key, time.time() + delay_minutes * 60, ex=BACKOFF_STATE_TTL_SECONDS)
+        else:
+            _redis.delete(attempts_key, retry_key)
 
 
 def _find_job(db, celery_task_id: str, job_id: int = None):
@@ -515,36 +601,36 @@ def queue_video_transcription(db, video_id: int, force: bool = False):
     """
     Create a transcription job for one video and dispatch it.
     Returns the Celery task, or None if the video is already queued.
+
+    The video lock is taken here under the pre-generated task id, so the periodic
+    sweep cannot queue the same video twice and the task recognises the lock as
+    its own. The lock TTL is the safety net if a worker dies without releasing it.
     """
-    lock_key = f"transcribe:video:{video_id}"
-    # The lock prevents the periodic sweep from queueing the same video twice.
-    # Its TTL is a safety net: if a worker dies without clearing it, a later
-    # sweep will pick the video up again.
-    if not _redis.set(lock_key, 1, nx=True, ex=24 * 3600):
+    task_id = str(uuid.uuid4())
+    if not _redis.set(_video_lock_key(video_id), task_id, nx=True, ex=VIDEO_LOCK_TTL_SECONDS):
         return None
 
     job = models.Job(
         job_type="transcription",
         entity_id=f"video_{video_id}",
         status="pending",
+        celery_task_id=task_id,
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
+    try:
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+    except Exception:
+        release_video_locks([video_id], task_id)
+        raise
 
     try:
-        # Pass job_id explicitly: the worker may pick the task up before we commit
-        # celery_task_id, and then the job would never be marked completed.
-        task = transcribe_videos_task.delay([video_id], force, job.id)
+        return transcribe_videos_task.apply_async(args=[[video_id], force, job.id], task_id=task_id)
     except Exception:
-        _redis.delete(lock_key)
+        release_video_locks([video_id], task_id)
         job.status = "failed"
         db.commit()
         raise
-
-    job.celery_task_id = task.id
-    db.commit()
-    return task
 
 
 @celery_app.task(bind=True)
@@ -608,18 +694,21 @@ def transcribe_all_untranscribed_task(self, job_id: int = None):
     Useful after crashes or partial runs.
     """
     db = database.SessionLocal()
+    owned_video_ids = set()
     try:
         job = _find_job(db, self.request.id, job_id)
         if job:
             job.status = "processing"
             db.commit()
 
-        chunks_data = [
-            (c.id, c.file_path)
+        chunk_rows = [
+            (c.id, c.file_path, c.video_id)
             for c in db.query(models.AudioChunk).filter(
                 (models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == "")
             ).all()
         ]
+        owned_video_ids = acquire_video_locks({row[2] for row in chunk_rows}, self.request.id)
+        chunks_data = [(cid, path) for cid, path, vid in chunk_rows if vid in owned_video_ids]
 
         if not chunks_data:
             activity_log.log_activity(db, "No untranscribed chunks found.")
@@ -644,7 +733,9 @@ def transcribe_all_untranscribed_task(self, job_id: int = None):
                 for cid, path in chunks_data
             }
 
+            lock_keeper = VideoLockKeeper(owned_video_ids, self.request.id)
             for future in as_completed(futures):
+                lock_keeper.tick()
                 chunk_id = futures[future]
                 processed += 1
                 try:
@@ -684,6 +775,7 @@ def transcribe_all_untranscribed_task(self, job_id: int = None):
         return f"Task Failed: {str(e)}"
     finally:
         db.close()
+        release_video_locks(owned_video_ids, self.request.id)
 
 @worker_ready.connect
 def _release_stale_transcription_locks(**kwargs):

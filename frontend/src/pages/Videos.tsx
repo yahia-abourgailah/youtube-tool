@@ -78,8 +78,12 @@ const Videos = () => {
     };
 
     const handleRetry = async (id: number) => {
-        await retryVideo(id);
-        loadVideos();
+        try {
+            await retryVideo(id);
+            loadVideos();
+        } catch (err: any) {
+            alert(`Failed to retry video: ${err.response?.data?.detail || err.message}`);
+        }
     };
 
     const handleDelete = async (id: number, title: string) => {
@@ -102,10 +106,13 @@ const Videos = () => {
         }
     };
 
-    const handleReset = async (id: number) => {
+    const handleReset = async (id: number, completed: boolean) => {
+        const message = completed
+            ? 'Reset this completed video? It will be re-downloaded and its chunks and transcripts deleted permanently.'
+            : 'Are you sure you want to reset this video?';
         try {
-            if (confirm('Are you sure you want to reset this video?')) {
-                await resetVideo(id);
+            if (confirm(message)) {
+                await resetVideo(id, completed);
                 loadVideos();
             }
         } catch (err: any) {
@@ -323,7 +330,7 @@ const Videos = () => {
                                             ) : null}
 
                                             {(video.status === 'completed' || video.status === 'failed') && (
-                                                <button className="btn" style={{ padding: '0.3rem' }} onClick={() => handleReset(video.id)} title="Reset">
+                                                <button className="btn" style={{ padding: '0.3rem' }} onClick={() => handleReset(video.id, video.status === 'completed')} title="Reset">
                                                     <RotateCcw size={16} />
                                                 </button>
                                             )}
