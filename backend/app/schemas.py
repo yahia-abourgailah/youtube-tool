@@ -1,4 +1,4 @@
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 from typing import List, Optional
 from datetime import datetime
 
@@ -17,8 +17,14 @@ class ExportRequest(BaseModel):
     channel_ids: Optional[List[int]] = None
     channel_names: Optional[dict[str, str]] = None
     split: bool = False
-    val_ratio: float = 0.05
-    test_ratio: float = 0.05
+    val_ratio: float = Field(0.05, ge=0, lt=1)
+    test_ratio: float = Field(0.05, ge=0, lt=1)
+
+    @model_validator(mode="after")
+    def _holdout_leaves_training_data(self):
+        if self.split and not 0 < self.val_ratio + self.test_ratio < 1:
+            raise ValueError("val_ratio + test_ratio must be greater than 0 and less than 1")
+        return self
 
 class TranscribeRequest(BaseModel):
     channel_ids: Optional[List[int]] = None

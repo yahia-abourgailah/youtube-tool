@@ -136,3 +136,20 @@ def push_to_hub(dataset, repo_id: str, token: str, private: bool = True):
     except Exception as e:
         logger.error(f"Error pushing to Hub: {str(e)}", exc_info=True)
         return False
+
+
+HUB_SPLIT_NAMES = {"train": "train", "val": "validation", "test": "test"}
+
+
+def push_splits_to_hub(splits_by_channel: Dict[str, Dict[str, Any]], repo_id: str, token: str, private: bool = True):
+    """Push each channel as its own Hub config holding its train/validation/test splits."""
+    try:
+        for config_name, parts in splits_by_channel.items():
+            logger.info(f"Pushing config '{config_name}' with splits {list(parts)} to {repo_id}...")
+            hub_splits = DatasetDict({HUB_SPLIT_NAMES[name]: ds for name, ds in parts.items()})
+            hub_splits.push_to_hub(repo_id, config_name=config_name, token=token, private=private)
+        logger.info(f"Successfully pushed split dataset to {repo_id}")
+        return True
+    except Exception as e:
+        logger.error(f"Error pushing splits to Hub: {str(e)}", exc_info=True)
+        return False

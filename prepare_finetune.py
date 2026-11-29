@@ -18,8 +18,8 @@ from sqlalchemy import create_engine, text
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(REPO_ROOT, ".env"))
-DATABASE_URL = os.environ["DATABASE_URL"]
-DATA_PATH = os.path.abspath(os.getenv("DATA_PATH", os.path.join(REPO_ROOT, "data")))
+DATABASE_URL = os.getenv("FINETUNE_DATABASE_URL") or os.environ["DATABASE_URL"]
+DATA_PATH = os.path.normpath(os.path.join(REPO_ROOT, os.getenv("DATA_PATH", "data")))
 OUTPUT_DIR = os.path.abspath(
     os.getenv("FINETUNE_OUTPUT_DIR", os.path.join(REPO_ROOT, "finetune_channel_2"))
 )
@@ -27,14 +27,22 @@ SPEAKER = os.getenv("FINETUNE_SPEAKER", "sarah")
 CHANNEL_ID = int(os.getenv("FINETUNE_CHANNEL_ID", "2"))
 
 
+DOCKER_DATA_PREFIX = "/app/data/"
+RELATIVE_DATA_PREFIX = "data/"
+
+
 def resolve_chunk_path(db_path: str) -> str:
     """Resolve a stored chunk path, tolerating relative and Docker-style values."""
     normalized = (db_path or "").replace("\\", "/")
-    if normalized.startswith("/app/data/"):
-        normalized = normalized[len("/app/data/"):]
-    elif normalized.startswith("data/"):
-        normalized = normalized[len("data/"):]
-    return os.path.join(DATA_PATH, normalized.lstrip("./"))
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
+    if normalized.startswith(DOCKER_DATA_PREFIX):
+        return os.path.join(DATA_PATH, normalized[len(DOCKER_DATA_PREFIX):])
+    if normalized.startswith(RELATIVE_DATA_PREFIX):
+        return os.path.join(DATA_PATH, normalized[len(RELATIVE_DATA_PREFIX):])
+    if os.path.isabs(normalized):
+        return normalized
+    return os.path.join(DATA_PATH, normalized)
 
 
 def main():

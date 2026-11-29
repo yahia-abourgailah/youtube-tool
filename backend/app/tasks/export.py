@@ -13,55 +13,80 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def _save_splits(hf_dataset, export_path: str, val_ratio: float, test_ratio: float):
-    """Save train/val/test parquet files per channel subset.
+MIN_SPLITTABLE_SAMPLES = 3
+MIN_HOLDOUT_SAMPLES = 2
+SPLIT_SEED = 42
 
-    Returns ``(files_written, split_counts)``.
+
+def split_sizes(total: int, val_ratio: float, test_ratio: float) -> tuple[int, int]:
+    """Return ``(val_count, test_count)`` for a subset of ``total`` samples.
+
+    ``(0, 0)`` means the subset is too small to split. The train side always
+    keeps at least one sample, and a requested split never comes out empty.
+    """
+    val_ratio = max(0.0, val_ratio)
+    test_ratio = max(0.0, test_ratio)
+    holdout_ratio = val_ratio + test_ratio
+    if holdout_ratio <= 0 or holdout_ratio >= 1:
+        return 0, 0
+    holdout = min(round(holdout_ratio * total), total - 1)
+    if total < MIN_SPLITTABLE_SAMPLES or holdout < MIN_HOLDOUT_SAMPLES:
+        return 0, 0
+
+    if test_ratio <= 0:
+        return holdout, 0
+    if val_ratio <= 0:
+        return 0, holdout
+    test = min(max(round(holdout * test_ratio / holdout_ratio), 1), holdout - 1)
+    return holdout - test, test
+
+
+def split_dataset(hf_dataset, val_ratio: float, test_ratio: float) -> dict:
+    """Split every channel subset into ``{"train", "val", "test"}`` datasets.
+
+    Subsets too small to split keep all their samples under ``train`` rather
+    than being dropped from the export. Returns ``{}`` when no split is possible.
     """
     from datasets import DatasetDict
 
     if not isinstance(hf_dataset, DatasetDict):
-        return 0, {}
+        return {}
+    holdout_ratio = max(0.0, val_ratio) + max(0.0, test_ratio)
+    if holdout_ratio <= 0 or holdout_ratio >= 1:
+        return {}
 
-    written = 0
-    counts = {}
-    holdout = max(0.0, val_ratio) + max(0.0, test_ratio)
-    if holdout <= 0 or holdout >= 1:
-        return 0, {}
-
+    splits_by_channel = {}
     for name, ds in hf_dataset.items():
-        if len(ds) < 3 or holdout * len(ds) < 2:
-            # Too small to split; keep the data as a single train file rather
-            # than silently dropping this channel from the export.
+        val_count, test_count = split_sizes(len(ds), val_ratio, test_ratio)
+        if not val_count and not test_count:
             logger.warning(f"Skipping split for '{name}': only {len(ds)} samples")
-            ds.to_parquet(f"{export_path}_{name}_train.parquet")
-            written += 1
-            counts[name] = {"train": len(ds)}
+            splits_by_channel[name] = {"train": ds}
             continue
 
-        first = ds.train_test_split(test_size=holdout, seed=42)
-        train, rest = first["train"], first["test"]
+        shuffled = ds.shuffle(seed=SPLIT_SEED)
+        holdout = val_count + test_count
+        parts = {"train": shuffled.select(range(holdout, len(ds)))}
+        if val_count:
+            parts["val"] = shuffled.select(range(val_count))
+        if test_count:
+            parts["test"] = shuffled.select(range(val_count, holdout))
+        splits_by_channel[name] = parts
+    return splits_by_channel
 
-        test = None
-        val = rest
-        if test_ratio > 0 and len(rest) >= 2:
-            share = test_ratio / holdout
-            second = rest.train_test_split(test_size=share, seed=42)
-            val, test = second["train"], second["test"]
 
-        train.to_parquet(f"{export_path}_{name}_train.parquet")
-        written += 1
-        counts[name] = {"train": len(train)}
+def _save_splits(splits_by_channel: dict, export_path: str):
+    """Save one parquet file per channel split.
 
-        if len(val):
-            val.to_parquet(f"{export_path}_{name}_val.parquet")
+    Returns ``(files_written, split_counts)``.
+    """
+    written = 0
+    counts = {}
+    for name, parts in splits_by_channel.items():
+        counts[name] = {}
+        for split_name, ds in parts.items():
+            ds.to_parquet(f"{export_path}_{name}_{split_name}.parquet")
             written += 1
-            counts[name]["val"] = len(val)
-        if test is not None and len(test):
-            test.to_parquet(f"{export_path}_{name}_test.parquet")
-            written += 1
-            counts[name]["test"] = len(test)
-
+            counts[name][split_name] = len(ds)
     return written, counts
 
 
@@ -237,9 +262,8 @@ def export_dataset_task(
             except OSError as exc:
                 logger.warning(f"Could not remove old Arrow export {export_path}: {exc}")
 
-        written, split_counts = (
-            _save_splits(hf_dataset, export_path, val_ratio, test_ratio) if split else (0, {})
-        )
+        splits_by_channel = split_dataset(hf_dataset, val_ratio, test_ratio) if split else {}
+        written, split_counts = _save_splits(splits_by_channel, export_path)
         if written:
             activity_log.log_activity(
                 db, f"Saved {written} split parquet file(s) under {data_dir}.", level="info"
@@ -258,7 +282,10 @@ def export_dataset_task(
         # Push to the Hub only when both a repo and a token are provided
         if repo_id and hf_token:
             activity_log.log_activity(db, f"Pushing dataset to Hub: {repo_id}...", level="info")
-            success = dataset.push_to_hub(hf_dataset, repo_id, hf_token, private=private)
+            if splits_by_channel:
+                success = dataset.push_splits_to_hub(splits_by_channel, repo_id, hf_token, private=private)
+            else:
+                success = dataset.push_to_hub(hf_dataset, repo_id, hf_token, private=private)
             if not success:
                 raise Exception("Failed to push dataset to HuggingFace Hub. Check logs for details.")
 
