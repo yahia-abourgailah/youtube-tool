@@ -41,7 +41,7 @@ A web application for creating large-scale Egyptian Arabic ASR datasets from You
    - `ASR_ENDPOINT`, `ASR_API_KEY`, `ASR_API_SECRET`: external transcription service.
    - `HF_TOKEN`: only needed to push exports to the Hub.
    - `SLACK_WEBHOOK_URL`: optional notifications.
-   - `API_KEY`: optional; when set, every API call must send `X-API-Key`.
+   - `API_KEY`: optional; when set, every API call must send `X-API-Key`. The web UI asks for the key in the browser and keeps it in local storage; it is never built into the frontend.
    - `CORS_ORIGINS`: comma-separated frontend origins.
 4. Start the application:
    ```bash

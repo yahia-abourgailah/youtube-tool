@@ -1,10 +1,10 @@
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from . import models, database
 from .api import channels, videos, chunks, jobs, export, logs, settings, transcribe, qa
-from .security import APIKeyMiddleware
+from .security import APIKeyMiddleware, configured_api_key, signed_url
 import os
 import logging
 
@@ -30,6 +30,7 @@ _origins = [
 ]
 _allow_all_origins = "*" in _origins
 
+app.add_middleware(APIKeyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _allow_all_origins else _origins,
@@ -38,7 +39,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(APIKeyMiddleware)
 
 # Include routers
 app.include_router(channels.router, prefix="/api/channels", tags=["channels"])
@@ -59,6 +59,17 @@ async def root():
 def health(db: Session = Depends(database.get_db)):
     db.execute(text("SELECT 1"))
     return {"status": "ok"}
+
+@app.get("/api/signed-url")
+def get_signed_url(path: str):
+    """Short-lived URL for audio players and downloads, which cannot send the API key header."""
+    api_key = configured_api_key()
+    if not api_key:
+        return {"url": path}
+    try:
+        return {"url": signed_url(path, api_key)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @app.get("/api/stats")
 async def get_stats(db: Session = Depends(database.get_db)):

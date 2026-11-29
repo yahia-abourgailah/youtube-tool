@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { getChunks, getChunkCounts, reprocessChunks, updateChunkTranscript, deleteChunk, apiUrl } from '../api';
+import { getChunks, getChunkCounts, reprocessChunks, updateChunkTranscript, deleteChunk, signedUrl } from '../api';
 import { Play, Pause, Search, RefreshCw, Scissors, Pencil, Save, X, Trash2 } from 'lucide-react';
 
 type TranscriptFilter = 'all' | 'transcribed' | 'untranscribed';
@@ -121,14 +121,19 @@ const Chunks = () => {
             stopTimeTracking();
             activeChunkRef.current = id;
             setAudioDuration(chunk?.duration || 0);
-            audio.src = apiUrl(`/api/chunks/${id}/audio?d=${chunk?.duration || 0}`);
             audio.onloadedmetadata = () => {
                 if (audio.duration && isFinite(audio.duration)) {
                     setAudioDuration(audio.duration);
                 }
                 resolve();
             };
-            audio.load();
+            signedUrl(`/api/chunks/${id}/audio?d=${chunk?.duration || 0}`)
+                .then((url) => {
+                    if (activeChunkRef.current !== id) return resolve();
+                    audio.src = url;
+                    audio.load();
+                })
+                .catch(() => resolve());
         });
     };
 

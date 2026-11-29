@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { triggerExport, getJobs, getChannels, apiUrl } from '../api';
+import { triggerExport, getJobs, getChannels, downloadFile } from '../api';
 import { Download, Share2, CheckCircle, RefreshCw, Layers, Edit3 } from 'lucide-react';
 
 const Export = () => {
@@ -239,12 +239,12 @@ const Export = () => {
                         Generate the dataset locally and download the Parquet files (plus manifest).
                         A HuggingFace token is only needed to also push to the Hub.
                     </p>
-                    <a href={apiUrl('/api/export/download')} className="btn btn-primary" style={{ width: 'fit-content' }}>
+                    <button onClick={() => downloadFile('/api/export/download')} className="btn btn-primary" style={{ width: 'fit-content' }}>
                         <Download size={18} /> Download Dataset
-                    </a>
-                    <a href={apiUrl('/api/export/csv')} className="btn" style={{ width: 'fit-content', marginTop: '0.5rem' }}>
+                    </button>
+                    <button onClick={() => downloadFile('/api/export/csv')} className="btn" style={{ width: 'fit-content', marginTop: '0.5rem' }}>
                         <Download size={18} /> Download Transcripts CSV
-                    </a>
+                    </button>
                 </div>
             </div>
 

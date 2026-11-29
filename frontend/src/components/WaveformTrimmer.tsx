@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.esm.js';
-import { trimChunk, apiUrl } from '../api';
+import { trimChunk, signedUrl } from '../api';
 import { Play, Save, X } from 'lucide-react';
 
 interface WaveformTrimmerProps {
@@ -40,11 +40,15 @@ const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimme
             barGap: 1,
             barRadius: 2,
             height: 80,
-            url: apiUrl(`/api/chunks/${chunkId}/audio?d=${duration}`),
             plugins: [regions],
         });
 
         wsRef.current = ws;
+
+        let cancelled = false;
+        signedUrl(`/api/chunks/${chunkId}/audio?d=${duration}`).then((url) => {
+            if (!cancelled) ws.load(url);
+        });
 
         ws.on('ready', () => {
             setReady(true);
@@ -69,6 +73,7 @@ const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimme
         });
 
         return () => {
+            cancelled = true;
             ws.destroy();
             wsRef.current = null;
             regionRef.current = null;
