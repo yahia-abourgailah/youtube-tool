@@ -530,3 +530,28 @@ def test_finetune_db_override_and_repo_relative_data_path(monkeypatch):
 
     assert prepare_finetune.DATABASE_URL == "sqlite://"
     assert prepare_finetune.DATA_PATH == os.path.join(REPO_ROOT, "data")
+
+
+@pytest.mark.parametrize("task_name", ["transcribe_channel_task", "transcribe_all_untranscribed_task", "transcribe_videos_task"])
+def test_every_transcription_task_backs_off_videos_with_failed_chunks(transcribe, db, monkeypatch, task_name):
+    from app import models
+
+    _add_video(db, 1, status="completed")
+    _add_video(db, 2, status="completed")
+    db.add_all([
+        models.AudioChunk(chunk_id="ok", video_id=1, file_path="ok.wav", transcript_text=""),
+        models.AudioChunk(chunk_id="bad", video_id=2, file_path="bad.wav", transcript_text=""),
+    ])
+    db.commit()
+    monkeypatch.setattr(transcribe.database, "SessionLocal", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+    monkeypatch.setattr(transcribe, "process_chunk_transcription", lambda cid, path, force=False: path == "ok.wav")
+
+    task = getattr(transcribe, task_name)
+    args = {"transcribe_channel_task": (3,), "transcribe_all_untranscribed_task": (), "transcribe_videos_task": ([1, 2],)}[task_name]
+    result = task.apply(args=args).get()
+
+    assert "Success: 1, Failed: 1" in result
+    assert transcribe._redis.get("auto_transcribe:retry_at:1") is None
+    assert transcribe._redis.get("auto_transcribe:retry_at:2") is not None
+    assert transcribe._redis.get(transcribe._video_lock_key(2)) is None

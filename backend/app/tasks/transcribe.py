@@ -7,6 +7,7 @@ import io
 import re
 import uuid
 from difflib import SequenceMatcher
+from dataclasses import dataclass, field
 from typing import Optional
 from pydub import AudioSegment, silence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -41,6 +42,7 @@ ASR_TAIL_MATCH = float(os.getenv("ASR_TAIL_MATCH", "0.7"))
 MAX_BACKOFF_MINUTES = int(os.getenv("AUTO_TRANSCRIBE_MAX_BACKOFF_MINUTES", "360"))
 VIDEO_LOCK_TTL_SECONDS = 24 * 3600
 VIDEO_LOCK_REFRESH_SECONDS = 600
+PROGRESS_EVERY_CHUNKS = 50
 BACKOFF_STATE_TTL_SECONDS = 7 * 24 * 3600
 FIRST_BACKOFF_MINUTES = 15
 _redis = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
@@ -357,218 +359,134 @@ def process_chunk_transcription(chunk_id: int, file_path: str, max_retries: int 
         db.close()
 
 
-@celery_app.task(bind=True)
-def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = False, job_id: int = None):
+@dataclass
+class TranscriptionOutcome:
+    succeeded: int = 0
+    failed: int = 0
+    failed_video_ids: set = field(default_factory=set)
+
+    def summary(self) -> str:
+        return f"Success: {self.succeeded}, Failed: {self.failed}"
+
+
+def _update_job(db, task_id: str, job_id: Optional[int], status: Optional[str] = None,
+                progress: Optional[float] = None) -> None:
+    job = _find_job(db, task_id, job_id)
+    if job:
+        if status is not None:
+            job.status = status
+        if progress is not None:
+            job.progress = progress
+    db.commit()
+
+
+def _transcribe_chunks(db, chunk_rows: list, task_id: str, job_id: Optional[int], force: bool,
+                       outcome: TranscriptionOutcome) -> None:
+    """Transcribe ``(chunk_id, file_path, video_id)`` rows in parallel, recording results in ``outcome``.
+
+    Keeps the task's video locks alive and reports job progress while it runs.
     """
-    Transcribe all audio chunks for a given channel using external ASR API.
-    Processes chunks in parallel with ThreadPoolExecutor.
+    total = len(chunk_rows)
+    video_id_by_chunk = {chunk_id: video_id for chunk_id, _, video_id in chunk_rows}
+    lock_keeper = VideoLockKeeper(set(video_id_by_chunk.values()), task_id)
+    logger.info(f"Transcribing {total} chunks. ASR endpoint: {ASR_ENDPOINT}, workers: {MAX_WORKERS}")
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        futures = {
+            executor.submit(process_chunk_transcription, chunk_id, path, force=force): chunk_id
+            for chunk_id, path, _ in chunk_rows
+        }
+        for processed, future in enumerate(as_completed(futures), start=1):
+            lock_keeper.tick()
+            chunk_id = futures[future]
+            try:
+                succeeded = future.result()
+            except Exception as exc:
+                logger.error(f"Chunk {chunk_id} generated an exception: {exc}")
+                succeeded = False
+            if succeeded:
+                outcome.succeeded += 1
+            else:
+                outcome.failed += 1
+                outcome.failed_video_ids.add(video_id_by_chunk[chunk_id])
+
+            if processed % PROGRESS_EVERY_CHUNKS == 0:
+                logger.info(f"Progress: {processed}/{total} chunks processed. {outcome.summary()}")
+                _update_job(db, task_id, job_id, progress=round(processed / total * 100, 1))
+
+
+def _run_transcription_task(task_id: str, job_id: Optional[int], force: bool, label: str, select_chunks) -> str:
+    """Shared lifecycle of every transcription task.
+
+    ``select_chunks(db, task_id)`` takes the video locks and returns
+    ``(owned_video_ids, chunk_rows)``. This runs the chunks, finishes the job, releases
+    the locks and records per-video backoff.
     """
     db = database.SessionLocal()
     owned_video_ids = set()
+    outcome = TranscriptionOutcome()
     try:
-        channel = db.query(models.Channel).filter(models.Channel.id == channel_id).first()
-        if not channel:
-            return "Channel not found"
-
-        job = _find_job(db, self.request.id, job_id)
-        if job:
-            job.status = "processing"
-            db.commit()
-
-        activity_log.log_activity(db, f"Starting transcription for channel: {channel.name or channel.url}", channel_id=channel_id)
-
-        chunks_query = db.query(models.AudioChunk).join(models.Video).filter(models.Video.channel_id == channel_id)
-
-        if not force_retranscribe:
-            chunks_query = chunks_query.filter(
-                (models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == "")
-            )
-
-        chunk_rows = [(c.id, c.file_path, c.video_id) for c in chunks_query.all()]
-        owned_video_ids = acquire_video_locks({row[2] for row in chunk_rows}, self.request.id)
-        chunks_data = [(cid, path) for cid, path, vid in chunk_rows if vid in owned_video_ids]
-
-        if not chunks_data:
-            activity_log.log_activity(db, "No chunks to transcribe.", channel_id=channel_id)
-            job = _find_job(db, self.request.id, job_id)
-            if job:
-                job.status = "completed"
-                job.progress = 100
-                db.commit()
+        _update_job(db, task_id, job_id, status="processing")
+        owned_video_ids, chunk_rows = select_chunks(db, task_id)
+        if not chunk_rows:
+            activity_log.log_activity(db, f"No chunks to transcribe ({label}).")
+            _update_job(db, task_id, job_id, status="completed", progress=100)
             return "No chunks to transcribe"
 
-        total = len(chunks_data)
-        logger.info(f"Found {total} chunks to transcribe for channel {channel_id}")
-        logger.info(f"ASR endpoint: {ASR_ENDPOINT}, workers: {MAX_WORKERS}")
-
-        success_count = 0
-        fail_count = 0
-        processed = 0
-
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-            futures = {
-                executor.submit(process_chunk_transcription, cid, path, force=force_retranscribe): cid
-                for cid, path in chunks_data
-            }
-
-            lock_keeper = VideoLockKeeper(owned_video_ids, self.request.id)
-            for future in as_completed(futures):
-                lock_keeper.tick()
-                chunk_id = futures[future]
-                processed += 1
-                try:
-                    if future.result():
-                        success_count += 1
-                    else:
-                        fail_count += 1
-                except Exception as exc:
-                    logger.error(f"Chunk {chunk_id} generated an exception: {exc}")
-                    fail_count += 1
-
-                if processed % 50 == 0:
-                    logger.info(f"Progress: {processed}/{total} chunks processed. Success: {success_count}, Failed: {fail_count}")
-                    job = _find_job(db, self.request.id, job_id)
-                    if job:
-                        job.progress = round(processed / total * 100, 1)
-                        db.commit()
-
-        activity_log.log_activity(db, f"Transcription completed. Success: {success_count}, Failed: {fail_count}", channel_id=channel_id)
-        # Mark the transcription job as completed
-        job = _find_job(db, self.request.id, job_id)
-        if job:
-            job.status = "completed"
-            job.progress = 100
-        db.commit()
-        return f"Transcription completed. Success: {success_count}, Failed: {fail_count}"
-
+        activity_log.log_activity(db, f"Starting transcription of {len(chunk_rows)} chunks ({label})")
+        _transcribe_chunks(db, chunk_rows, task_id, job_id, force, outcome)
+        activity_log.log_activity(db, f"Transcription completed ({label}). {outcome.summary()}")
+        _update_job(db, task_id, job_id, status="completed", progress=100)
+        return f"Transcription completed. {outcome.summary()}"
     except Exception as e:
         db.rollback()
-        logger.error(f"Transcription task failed: {e}")
-        # Mark the transcription job as failed
+        logger.error(f"Transcription task failed ({label}): {e}")
         try:
-            job = _find_job(db, self.request.id, job_id)
-            if job:
-                job.status = "failed"
-            db.commit()
-        except Exception:
-            pass
+            _update_job(db, task_id, job_id, status="failed")
+        except Exception as job_err:
+            logger.error(f"Could not mark transcription job failed: {job_err}")
         return f"Task Failed: {str(e)}"
     finally:
         db.close()
-        release_video_locks(owned_video_ids, self.request.id)
+        release_video_locks(owned_video_ids, task_id)
+        record_transcription_outcome(owned_video_ids, outcome.failed_video_ids)
+
+
+def _untranscribed(query):
+    return query.filter((models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == ""))
+
+
+def _lock_and_select(task_id: str, chunks_query) -> tuple:
+    rows = [(c.id, c.file_path, c.video_id) for c in chunks_query.all()]
+    owned = acquire_video_locks({video_id for _, _, video_id in rows}, task_id)
+    return owned, [row for row in rows if row[2] in owned]
+
+
+@celery_app.task(bind=True)
+def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = False, job_id: int = None):
+    """Transcribe a channel's chunks (only untranscribed ones unless forced)."""
+    def select_chunks(db, task_id):
+        query = db.query(models.AudioChunk).join(models.Video).filter(models.Video.channel_id == channel_id)
+        return _lock_and_select(task_id, query if force_retranscribe else _untranscribed(query))
+
+    return _run_transcription_task(self.request.id, job_id, force_retranscribe, f"channel {channel_id}", select_chunks)
 
 
 @celery_app.task(bind=True)
 def transcribe_videos_task(self, video_ids: list, force_retranscribe: bool = False, job_id: int = None):
-    """
-    Transcribe all audio chunks for specific videos using external ASR API.
-    Processes chunks in parallel with ThreadPoolExecutor.
-    """
-    db = database.SessionLocal()
-    # Initialized before the try so the finally block can use them even if the
-    # task fails before the counting starts.
-    success_count = 0
-    fail_count = 0
-    owned_video_ids = set()
-    failed_video_ids = set()
-    try:
-        owned_video_ids = acquire_video_locks(video_ids, self.request.id)
-        videos = db.query(models.Video).filter(models.Video.id.in_(video_ids)).all()
-        if not videos:
-            return "No videos found"
-
-        job = _find_job(db, self.request.id, job_id)
-        if job:
-            job.status = "processing"
-            db.commit()
-
-        video_titles = ", ".join(v.title or v.video_id for v in videos)
-        activity_log.log_activity(db, f"Starting transcription for {len(videos)} video(s): {video_titles[:200]}")
-
-        busy_video_ids = set(video_ids) - owned_video_ids
-        if busy_video_ids:
+    """Transcribe specific videos' chunks, skipping videos another task has locked."""
+    def select_chunks(db, task_id):
+        owned = acquire_video_locks(video_ids, task_id)
+        busy = set(video_ids) - owned
+        if busy:
             activity_log.log_activity(
-                db,
-                f"Skipped {len(busy_video_ids)} video(s) already being transcribed by another task.",
-                level="warning",
+                db, f"Skipped {len(busy)} video(s) already being transcribed by another task.", level="warning"
             )
+        query = db.query(models.AudioChunk).filter(models.AudioChunk.video_id.in_(list(owned)))
+        query = query if force_retranscribe else _untranscribed(query)
+        return owned, [(c.id, c.file_path, c.video_id) for c in query.all()]
 
-        chunks_query = db.query(models.AudioChunk).join(models.Video).filter(models.Video.id.in_(list(owned_video_ids)))
-
-        if not force_retranscribe:
-            chunks_query = chunks_query.filter(
-                (models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == "")
-            )
-
-        chunk_rows = chunks_query.all()
-        chunks_data = [(c.id, c.file_path) for c in chunk_rows]
-        video_id_by_chunk = {c.id: c.video_id for c in chunk_rows}
-
-        if not chunks_data:
-            activity_log.log_activity(db, "No chunks to transcribe for selected videos.")
-            if job:
-                job.status = "completed"
-                job.progress = 100
-                db.commit()
-            return "No chunks to transcribe"
-
-        total = len(chunks_data)
-        logger.info(f"Found {total} chunks to transcribe for {len(video_ids)} video(s)")
-        logger.info(f"ASR endpoint: {ASR_ENDPOINT}, workers: {MAX_WORKERS}")
-
-        processed = 0
-
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-            futures = {
-                executor.submit(process_chunk_transcription, cid, path, force=force_retranscribe): cid
-                for cid, path in chunks_data
-            }
-
-            lock_keeper = VideoLockKeeper(owned_video_ids, self.request.id)
-            for future in as_completed(futures):
-                lock_keeper.tick()
-                chunk_id = futures[future]
-                processed += 1
-                try:
-                    succeeded = future.result()
-                except Exception as exc:
-                    logger.error(f"Chunk {chunk_id} generated an exception: {exc}")
-                    succeeded = False
-                if succeeded:
-                    success_count += 1
-                else:
-                    fail_count += 1
-                    failed_video_ids.add(video_id_by_chunk[chunk_id])
-
-                if processed % 50 == 0:
-                    logger.info(f"Progress: {processed}/{total} chunks processed. Success: {success_count}, Failed: {fail_count}")
-                    if job:
-                        job.progress = round(processed / total * 100, 1)
-                        db.commit()
-
-        activity_log.log_activity(db, f"Video transcription completed. Success: {success_count}, Failed: {fail_count}")
-        job = _find_job(db, self.request.id, job_id)
-        if job:
-            job.status = "completed"
-            job.progress = 100
-        db.commit()
-        return f"Transcription completed. Success: {success_count}, Failed: {fail_count}"
-
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Video transcription task failed: {e}")
-        try:
-            job = _find_job(db, self.request.id, job_id)
-            if job:
-                job.status = "failed"
-            db.commit()
-        except Exception:
-            pass
-        return f"Task Failed: {str(e)}"
-    finally:
-        db.close()
-        release_video_locks(owned_video_ids, self.request.id)
-        record_transcription_outcome(owned_video_ids, failed_video_ids)
+    return _run_transcription_task(self.request.id, job_id, force_retranscribe, f"{len(video_ids)} video(s)", select_chunks)
 
 
 def record_transcription_outcome(video_ids, failed_video_ids) -> None:
@@ -689,93 +607,12 @@ def auto_transcribe_sweep_task(self):
 
 @celery_app.task(bind=True)
 def transcribe_all_untranscribed_task(self, job_id: int = None):
-    """
-    Find and transcribe ALL chunks that have no transcript, regardless of video/channel.
-    Useful after crashes or partial runs.
-    """
-    db = database.SessionLocal()
-    owned_video_ids = set()
-    try:
-        job = _find_job(db, self.request.id, job_id)
-        if job:
-            job.status = "processing"
-            db.commit()
+    """Transcribe every untranscribed chunk across all videos, e.g. after crashes or partial runs."""
+    def select_chunks(db, task_id):
+        return _lock_and_select(task_id, _untranscribed(db.query(models.AudioChunk)))
 
-        chunk_rows = [
-            (c.id, c.file_path, c.video_id)
-            for c in db.query(models.AudioChunk).filter(
-                (models.AudioChunk.transcript_text == None) | (models.AudioChunk.transcript_text == "")
-            ).all()
-        ]
-        owned_video_ids = acquire_video_locks({row[2] for row in chunk_rows}, self.request.id)
-        chunks_data = [(cid, path) for cid, path, vid in chunk_rows if vid in owned_video_ids]
+    return _run_transcription_task(self.request.id, job_id, False, "all untranscribed", select_chunks)
 
-        if not chunks_data:
-            activity_log.log_activity(db, "No untranscribed chunks found.")
-            if job:
-                job.status = "completed"
-                job.progress = 100
-                db.commit()
-            return "No chunks to transcribe"
-
-        total = len(chunks_data)
-        logger.info(f"Found {total} untranscribed chunks across all videos")
-        logger.info(f"ASR endpoint: {ASR_ENDPOINT}, workers: {MAX_WORKERS}")
-        activity_log.log_activity(db, f"Starting transcription for {total} untranscribed chunks")
-
-        success_count = 0
-        fail_count = 0
-        processed = 0
-
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-            futures = {
-                executor.submit(process_chunk_transcription, cid, path): cid
-                for cid, path in chunks_data
-            }
-
-            lock_keeper = VideoLockKeeper(owned_video_ids, self.request.id)
-            for future in as_completed(futures):
-                lock_keeper.tick()
-                chunk_id = futures[future]
-                processed += 1
-                try:
-                    if future.result():
-                        success_count += 1
-                    else:
-                        fail_count += 1
-                except Exception as exc:
-                    logger.error(f"Chunk {chunk_id} generated an exception: {exc}")
-                    fail_count += 1
-
-                if processed % 50 == 0:
-                    logger.info(f"Progress: {processed}/{total} chunks processed. Success: {success_count}, Failed: {fail_count}")
-                    job = _find_job(db, self.request.id, job_id)
-                    if job:
-                        job.progress = round(processed / total * 100, 1)
-                        db.commit()
-
-        activity_log.log_activity(db, f"Transcription completed. Success: {success_count}, Failed: {fail_count}")
-        job = _find_job(db, self.request.id, job_id)
-        if job:
-            job.status = "completed"
-            job.progress = 100
-        db.commit()
-        return f"Transcription completed. Success: {success_count}, Failed: {fail_count}"
-
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Transcribe-all task failed: {e}")
-        try:
-            job = _find_job(db, self.request.id, job_id)
-            if job:
-                job.status = "failed"
-            db.commit()
-        except Exception:
-            pass
-        return f"Task Failed: {str(e)}"
-    finally:
-        db.close()
-        release_video_locks(owned_video_ids, self.request.id)
 
 @worker_ready.connect
 def _release_stale_transcription_locks(**kwargs):
