@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 import logging
 import re
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, schemas, database
@@ -22,7 +23,7 @@ def create_channel(channel: schemas.ChannelCreate, db: Session = Depends(databas
     db.add(db_channel)
     try:
         db.commit()
-    except:
+    except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=400, detail="Channel already exists")
     db.refresh(db_channel)
@@ -31,8 +32,11 @@ def create_channel(channel: schemas.ChannelCreate, db: Session = Depends(databas
 
 @router.post("/upload", response_model=List[schemas.Channel])
 def upload_channels(file: UploadFile = File(...), db: Session = Depends(database.get_db)):
-    content = file.file.read()
-    urls = [u.strip() for u in content.decode("utf-8").splitlines() if u.strip()]
+    try:
+        content = file.file.read().decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="Upload must be a UTF-8 text file with one URL per line")
+    urls = [u.strip() for u in content.splitlines() if u.strip()]
 
     channel_urls = []
     video_urls = []
@@ -45,19 +49,21 @@ def upload_channels(file: UploadFile = File(...), db: Session = Depends(database
 
     created_channels = []
 
-    # Handle channel URLs (original behaviour)
     for url in channel_urls:
         db_channel = models.Channel(url=url)
         db.add(db_channel)
         try:
             db.commit()
-            db.refresh(db_channel)
-            queue_channel_process(db, db_channel)
-            created_channels.append(db_channel)
-        except:
+        except IntegrityError:
             db.rollback()
+            continue
+        db.refresh(db_channel)
+        try:
+            queue_channel_process(db, db_channel)
+        except Exception as exc:
+            logger.error(f"Could not queue channel {db_channel.id}: {exc}")
+        created_channels.append(db_channel)
 
-    # Handle individual video URLs — group under a "Manual Uploads" channel
     if video_urls:
         manual_channel = db.query(models.Channel).filter(models.Channel.url == "manual://uploads").first()
         if not manual_channel:
@@ -79,9 +85,13 @@ def upload_channels(file: UploadFile = File(...), db: Session = Depends(database
             db.add(video)
             try:
                 db.flush()
-                queue_video_download(db, video)
-            except:
+            except IntegrityError:
                 db.rollback()
+                continue
+            try:
+                queue_video_download(db, video)
+            except Exception as exc:
+                logger.error(f"Could not queue video {vid_id}: {exc}")
 
         created_channels.append(manual_channel)
 

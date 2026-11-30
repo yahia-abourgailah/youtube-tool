@@ -615,3 +615,27 @@ def test_endpoints_using_the_sync_db_session_do_not_block_the_event_loop():
         if isinstance(route, APIRoute) and uses_db(route.dependant) and inspect.iscoroutinefunction(route.endpoint)
     ]
     assert blocking == []
+
+
+def test_channel_upload_skips_duplicates_and_keeps_rows_whose_dispatch_failed(db, monkeypatch):
+    _api_stack()
+    import io
+
+    from fastapi import HTTPException, UploadFile
+
+    from app.api import channels
+
+    def broker_down(db, row):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(channels, "queue_channel_process", broker_down)
+    monkeypatch.setattr(channels, "queue_video_download", broker_down)
+    upload = "https://example.com/c3\nhttps://example.com/new\nhttps://youtu.be/abcdefghijk\n"
+
+    created = channels.upload_channels(UploadFile(io.BytesIO(upload.encode())), db=db)
+
+    assert [c.url for c in created] == ["https://example.com/new", "manual://uploads"]
+    assert db.query(channels.models.Video).filter_by(video_id="abcdefghijk").count() == 1
+    with pytest.raises(HTTPException) as refused:
+        channels.upload_channels(UploadFile(io.BytesIO(b"\xff\xfe")), db=db)
+    assert refused.value.status_code == 400
