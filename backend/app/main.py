@@ -72,7 +72,7 @@ def get_signed_url(path: str):
         raise HTTPException(status_code=400, detail=str(exc))
 
 @app.get("/api/stats")
-async def get_stats(db: Session = Depends(database.get_db)):
+def get_stats(db: Session = Depends(database.get_db)):
     total_videos = db.query(models.Video).count()
     processed_videos = db.query(models.Video).filter(models.Video.status == "completed").count()
     failed_videos = db.query(models.Video).filter(models.Video.status == "failed").count()

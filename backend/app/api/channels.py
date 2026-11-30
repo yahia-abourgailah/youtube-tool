@@ -30,8 +30,8 @@ def create_channel(channel: schemas.ChannelCreate, db: Session = Depends(databas
     return db_channel
 
 @router.post("/upload", response_model=List[schemas.Channel])
-async def upload_channels(file: UploadFile = File(...), db: Session = Depends(database.get_db)):
-    content = await file.read()
+def upload_channels(file: UploadFile = File(...), db: Session = Depends(database.get_db)):
+    content = file.file.read()
     urls = [u.strip() for u in content.decode("utf-8").splitlines() if u.strip()]
 
     channel_urls = []

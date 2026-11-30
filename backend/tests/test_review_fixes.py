@@ -596,3 +596,22 @@ def test_every_split_parameter_comes_from_settings():
         if param.kind is param.KEYWORD_ONLY
     }
     assert keyword_only == set(schemas.Settings().split_kwargs())
+
+
+def test_endpoints_using_the_sync_db_session_do_not_block_the_event_loop():
+    _api_stack()
+    import inspect
+
+    from fastapi.routing import APIRoute
+
+    from app import database
+    from app.main import app
+
+    def uses_db(dependant):
+        return any(dep.call is database.get_db or uses_db(dep) for dep in dependant.dependencies)
+
+    blocking = [
+        route.path for route in app.routes
+        if isinstance(route, APIRoute) and uses_db(route.dependant) and inspect.iscoroutinefunction(route.endpoint)
+    ]
+    assert blocking == []
