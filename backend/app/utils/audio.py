@@ -68,13 +68,14 @@ def split_audio_on_vad(
     output_dir: str,
     video_id: str,
     channel_id: int = None,
-    min_silence_len: int = 700,
-    silence_thresh: int = -40,
-    min_chunk_len: int = 1000,
-    max_chunk_len: int = 20000,
-    sample_rate: int = 16000,
-    vad_threshold: float = 0.25,
-    min_speech_duration_ms: int = 250
+    *,
+    min_silence_len: int,
+    silence_thresh: int,
+    min_chunk_len: int,
+    max_chunk_len: int,
+    sample_rate: int,
+    vad_threshold: float,
+    min_speech_duration_ms: int,
 ) -> List[Dict[str, Any]]:
     """Split audio into chunks based on VAD speech detection."""
     pid = os.getpid()

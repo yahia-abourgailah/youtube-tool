@@ -91,13 +91,7 @@ def split_audio_task(self, video_id: int):
             output_dir=base_data_dir,
             video_id=video.video_id,
             channel_id=channel_id,
-            sample_rate=processing_settings.get("sample_rate", 16000),
-            silence_thresh=processing_settings.get("silence_thresh", -40),
-            min_silence_len=processing_settings.get("min_silence_len", 700),
-            min_chunk_len=processing_settings.get("min_chunk_len", 1000),
-            max_chunk_len=processing_settings.get("max_chunk_len", 20000),
-            vad_threshold=processing_settings.get("vad_threshold", 0.25),
-            min_speech_duration_ms=processing_settings.get("min_speech_duration_ms", 250)
+            **processing_settings.split_kwargs(),
         )
         
         # Load transcript to align (simplified: for now just placeholder alignment)
@@ -142,7 +136,7 @@ def split_audio_task(self, video_id: int):
         # Automatic transcription: queue this video as soon as its chunks exist,
         # so download -> split -> transcribe runs without manual intervention.
         try:
-            if valid_chunks_count and settings_util.get_settings().get("auto_transcribe", True):
+            if valid_chunks_count and settings_util.get_settings().auto_transcribe:
                 from .transcribe import queue_video_transcription
                 task = queue_video_transcription(db, video.id)
                 if task:
@@ -229,7 +223,7 @@ def reprocess_long_chunks_task(self):
     db = database.SessionLocal()
     try:
         settings = settings_util.get_settings()
-        max_chunk_len = settings.get("max_chunk_len", 20000)
+        max_chunk_len = settings.max_chunk_len
         
         # Find chunks longer than max_chunk_len + 1s tolerance
         long_chunks = db.query(models.AudioChunk).filter(models.AudioChunk.duration > (max_chunk_len / 1000.0 + 1)).all()
@@ -245,9 +239,6 @@ def reprocess_long_chunks_task(self):
             old_file_path = chunk.file_path
             resolved_old_path = paths.resolve(old_file_path) if old_file_path else None
             
-            # Split this specific chunk - filter settings to only allowed kwargs
-            allowed_keys = ['sample_rate', 'silence_thresh', 'min_silence_len', 'min_chunk_len', 'max_chunk_len']
-            split_kwargs = {k: v for k, v in settings.items() if k in allowed_keys}
             
             # Get channel_id for hierarchical directory structure
             channel_id = chunk.video.channel_id if chunk.video.channel_id else None
@@ -260,7 +251,7 @@ def reprocess_long_chunks_task(self):
                     output_dir=base_data_dir,
                     video_id=f"{chunk.chunk_id}_ref",
                     channel_id=channel_id,
-                    **split_kwargs
+                    **settings.split_kwargs()
                 )
             except SoftTimeLimitExceeded:
                 raise

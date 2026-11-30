@@ -12,7 +12,7 @@ def read_settings():
 def update_settings(settings: schemas.Settings):
     if not 0 < settings.min_chunk_len <= settings.max_chunk_len:
         raise HTTPException(status_code=422, detail="min_chunk_len must be positive and not greater than max_chunk_len")
-    settings_util.save_settings(settings.dict())
+    settings_util.save_settings(settings.model_dump())
     return settings
 
 @router.post("/reset", response_model=schemas.Settings)

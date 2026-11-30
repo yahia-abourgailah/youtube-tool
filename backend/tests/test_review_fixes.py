@@ -516,7 +516,9 @@ def test_split_errors_propagate_instead_of_reporting_zero_chunks(tmp_path):
     from app.utils import audio as audio_util
 
     with pytest.raises(Exception):
-        audio_util.split_audio_on_vad(str(tmp_path / "missing.wav"), str(tmp_path), "abc")
+        audio_util.split_audio_on_vad(
+            str(tmp_path / "missing.wav"), str(tmp_path), "abc", **_settings_module().Settings().split_kwargs()
+        )
 
 
 def test_finetune_db_override_and_repo_relative_data_path(monkeypatch):
@@ -555,3 +557,42 @@ def test_every_transcription_task_backs_off_videos_with_failed_chunks(transcribe
     assert transcribe._redis.get("auto_transcribe:retry_at:1") is None
     assert transcribe._redis.get("auto_transcribe:retry_at:2") is not None
     assert transcribe._redis.get(transcribe._video_lock_key(2)) is None
+
+
+def _settings_module():
+    pytest.importorskip("pydantic")
+    from app import schemas
+
+    return schemas
+
+
+def test_settings_defaults_have_a_single_source(monkeypatch, tmp_path):
+    schemas = _settings_module()
+    from app.utils import settings as settings_util
+
+    assert settings_util.DEFAULT_SETTINGS == schemas.Settings().model_dump()
+
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
+    assert settings_util.get_settings() == schemas.Settings()
+
+    path.write_text('{"max_chunk_len": 12000, "unknown_key": 1}')
+    loaded = settings_util.get_settings()
+    assert (loaded.max_chunk_len, loaded.min_chunk_len) == (12000, schemas.Settings().min_chunk_len)
+
+    path.write_text('{"max_chunk_len": 12')
+    assert settings_util.get_settings() == schemas.Settings()
+
+
+def test_every_split_parameter_comes_from_settings():
+    pytest.importorskip("pydub")
+    import inspect
+
+    schemas = _settings_module()
+    from app.utils import audio as audio_util
+
+    keyword_only = {
+        name for name, param in inspect.signature(audio_util.split_audio_on_vad).parameters.items()
+        if param.kind is param.KEYWORD_ONLY
+    }
+    assert keyword_only == set(schemas.Settings().split_kwargs())

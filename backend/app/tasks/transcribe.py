@@ -558,7 +558,7 @@ def auto_transcribe_sweep_task(self):
     chunks and queue them. Runs periodically via Celery beat; queue_video_transcription
     skips videos that are already in flight.
     """
-    if not settings_util.get_settings().get("auto_transcribe", True):
+    if not settings_util.get_settings().auto_transcribe:
         return "Auto transcription disabled"
 
     # Prevent overlapping sweeps if one takes longer than the beat interval

@@ -383,7 +383,7 @@ def auto_retry_failed_task(self):
     - caps automatic rounds per video (AUTO_RETRY_MAX_ROUNDS, 7-day window),
     - queues at most AUTO_RETRY_BATCH_SIZE videos per sweep.
     """
-    if not settings_util.get_settings().get("auto_retry", True):
+    if not settings_util.get_settings().auto_retry:
         return "Auto retry disabled"
 
     # Prevent overlapping sweeps if one takes longer than the beat interval

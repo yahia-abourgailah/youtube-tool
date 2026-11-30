@@ -101,17 +101,29 @@ class Job(JobBase):
     class Config:
         from_attributes = True
 
+SPLIT_SETTING_FIELDS = (
+    "sample_rate", "silence_thresh", "min_silence_len", "min_chunk_len", "max_chunk_len",
+    "vad_threshold", "min_speech_duration_ms",
+)
+
+
 class Settings(BaseModel):
+    """Processing settings and their defaults; the single source of truth for both."""
+
     sample_rate: int = 16000
     silence_thresh: int = -40
     min_silence_len: int = 700
-    min_chunk_len: int = 1000
-    max_chunk_len: int = 20000
+    min_chunk_len: int = 5000
+    max_chunk_len: int = 30000
     retry_count: int = 3
     vad_threshold: float = 0.25
     min_speech_duration_ms: int = 250
     auto_transcribe: bool = True
     auto_retry: bool = True
+
+    def split_kwargs(self) -> dict:
+        """Keyword arguments for ``audio.split_audio_on_vad``."""
+        return {name: getattr(self, name) for name in SPLIT_SETTING_FIELDS}
 
 class ActivityLogBase(BaseModel):
     video_id: Optional[int] = None
