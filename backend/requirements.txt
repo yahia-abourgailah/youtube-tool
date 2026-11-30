@@ -21,6 +21,7 @@ pandas==2.2.0
 pyarrow
 soundfile==0.12.1
 
+psycopg[binary]==3.2.3
 pymysql==1.1.0
 # Required by PyMySQL for MySQL 8's default caching_sha2_password auth.
 cryptography>=42.0.0

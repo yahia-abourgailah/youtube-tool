@@ -18,7 +18,7 @@ A web application for creating large-scale Egyptian Arabic ASR datasets from You
 - **Modern UI**: Dark-themed dashboard with real-time progress tracking.
 
 ## Technical Stack
-- **Backend**: FastAPI, SQLAlchemy (**MySQL**), Celery, Redis.
+- **Backend**: FastAPI, SQLAlchemy (**PostgreSQL** via PgBouncer), Celery, Redis.
 - **Frontend**: React, TypeScript, Vite, Vanilla CSS.
 - **Processing**: Pydub, Librosa, Pytubefix, external ASR API.
 
@@ -37,7 +37,7 @@ A web application for creating large-scale Egyptian Arabic ASR datasets from You
    cp .env.example .env
    ```
 3. Update `.env` with your credentials:
-   - `DATABASE_URL` / `MYSQL_*`: MySQL connection settings.
+   - `DATABASE_URL`: Postgres URL with the psycopg driver (`postgresql+psycopg://...`). PgBouncer runs in transaction mode, so prepared statements are disabled in `backend/app/database.py`.
    - `DATA_DIR`: host directory mounted at `/app/data` (audio, chunks, exports, `settings.json`).
    - `ASR_ENDPOINT`, `ASR_API_KEY`, `ASR_API_SECRET`: external transcription service.
    - `HF_TOKEN`: only needed to push exports to the Hub.
@@ -74,7 +74,7 @@ If you prefer to run the application without Docker, follow these steps:
 #### 1. Prerequisites
 - **Python 3.10+**: Install from [python.org](https://www.python.org/).
 - **Node.js 20+**: Install from [nodejs.org](https://nodejs.org/).
-- **MySQL Server**: Recommended for production/large datasets.
+- **PostgreSQL**: or SQLite for quick local runs.
 - **Redis Server**: Required for Celery. 
   - Mac: `brew install redis`
   - Linux: `sudo apt install redis-server`
@@ -151,16 +151,6 @@ alembic revision --autogenerate -m "describe change"
 Docker Compose runs `alembic upgrade head` automatically before the API starts.
 For a local setup, run it manually before `uvicorn` (see above).
 
-### MySQL authentication error
-MySQL 8 defaults to `caching_sha2_password`. PyMySQL needs the `cryptography`
-package for that auth method, so it is included in `backend/requirements.txt`.
-If an older image reports `cryptography package is required for
-sha256_password or caching_sha2_password`, rebuild the backend services:
-
-```bash
-docker compose build app celery-worker celery-beat
-docker compose up -d
-```
 
 ## Tests
 Backend unit tests cover path resolution, CSV formula neutralization and QA
