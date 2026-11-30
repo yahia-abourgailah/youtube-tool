@@ -575,6 +575,7 @@ def test_settings_defaults_have_a_single_source(monkeypatch, tmp_path):
     path = tmp_path / "settings.json"
     monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
     assert settings_util.get_settings() == schemas.Settings()
+    assert not path.exists()
 
     path.write_text('{"max_chunk_len": 12000, "unknown_key": 1}')
     loaded = settings_util.get_settings()

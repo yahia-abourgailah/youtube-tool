@@ -16,7 +16,6 @@ DEFAULT_SETTINGS = Settings().model_dump()
 def get_settings() -> Settings:
     """Stored settings merged over the defaults; defaults if the file is missing or unreadable."""
     if not os.path.exists(SETTINGS_PATH):
-        save_settings(DEFAULT_SETTINGS)
         return Settings()
     try:
         with open(SETTINGS_PATH, "r") as f:
