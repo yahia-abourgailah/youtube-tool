@@ -38,6 +38,7 @@ A web application for creating large-scale Egyptian Arabic ASR datasets from You
    ```
 3. Update `.env` with your credentials:
    - `DATABASE_URL` / `MYSQL_*`: MySQL connection settings.
+   - `DATA_DIR`: host directory mounted at `/app/data` (audio, chunks, exports, `settings.json`).
    - `ASR_ENDPOINT`, `ASR_API_KEY`, `ASR_API_SECRET`: external transcription service.
    - `HF_TOKEN`: only needed to push exports to the Hub.
    - `SLACK_WEBHOOK_URL`: optional notifications.
