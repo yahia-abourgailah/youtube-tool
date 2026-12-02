@@ -11,6 +11,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+MAX_DB_INTEGER = 2**31 - 1
+SORTABLE_COLUMNS = frozenset(models.Video.__table__.columns.keys())
+
 @router.get("/", response_model=schemas.PaginatedVideos)
 def read_videos(
     channel_id: Optional[int] = None,
@@ -31,19 +34,19 @@ def read_videos(
         # Search in id, video_id or title
         search_filter = f"%{search}%"
         filters = [
-            models.Video.video_id.like(search_filter),
-            models.Video.title.like(search_filter)
+            models.Video.video_id.ilike(search_filter),
+            models.Video.title.ilike(search_filter)
         ]
         
         # If search is a number, also search by internal ID
-        if search.isdigit():
+        if search.isascii() and search.isdigit() and int(search) <= MAX_DB_INTEGER:
             filters.append(models.Video.id == int(search))
             
         query = query.filter(or_(*filters))
     
     # Dynamic sorting
-    if hasattr(models.Video, sort_by):
-        column = getattr(models.Video, sort_by)
+    if sort_by in SORTABLE_COLUMNS:
+        column = models.Video.__table__.columns[sort_by]
         if sort_order == "desc":
             query = query.order_by(column.desc())
         else:

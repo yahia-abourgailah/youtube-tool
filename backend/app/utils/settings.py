@@ -20,7 +20,7 @@ def get_settings() -> Settings:
     try:
         with open(SETTINGS_PATH, "r") as f:
             return Settings(**{**DEFAULT_SETTINGS, **json.load(f)})
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         logger.error(f"Could not read {SETTINGS_PATH}, using defaults: {exc}")
         return Settings()
 

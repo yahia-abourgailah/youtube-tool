@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 import logging
 import re
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, schemas, database
@@ -54,13 +54,14 @@ def upload_channels(file: UploadFile = File(...), db: Session = Depends(database
         db.add(db_channel)
         try:
             db.commit()
-        except IntegrityError:
+        except (IntegrityError, DataError):
             db.rollback()
             continue
         db.refresh(db_channel)
         try:
             queue_channel_process(db, db_channel)
         except Exception as exc:
+            db.rollback()
             logger.error(f"Could not queue channel {db_channel.id}: {exc}")
         created_channels.append(db_channel)
 
@@ -85,12 +86,13 @@ def upload_channels(file: UploadFile = File(...), db: Session = Depends(database
             db.add(video)
             try:
                 db.flush()
-            except IntegrityError:
+            except (IntegrityError, DataError):
                 db.rollback()
                 continue
             try:
                 queue_video_download(db, video)
             except Exception as exc:
+                db.rollback()
                 logger.error(f"Could not queue video {vid_id}: {exc}")
 
         created_channels.append(manual_channel)

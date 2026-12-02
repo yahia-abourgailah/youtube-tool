@@ -584,6 +584,10 @@ def test_settings_defaults_have_a_single_source(monkeypatch, tmp_path):
     path.write_text('{"max_chunk_len": 12')
     assert settings_util.get_settings() == schemas.Settings()
 
+    for not_an_object in ("[1]", "null"):
+        path.write_text(not_an_object)
+        assert settings_util.get_settings() == schemas.Settings()
+
 
 def test_every_split_parameter_comes_from_settings():
     pytest.importorskip("pydub")
@@ -625,18 +629,156 @@ def test_channel_upload_skips_duplicates_and_keeps_rows_whose_dispatch_failed(db
     from fastapi import HTTPException, UploadFile
 
     from app.api import channels
+    from app.tasks import download
 
-    def broker_down(db, row):
+    def broker_down(*args, **kwargs):
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr(channels, "queue_channel_process", broker_down)
-    monkeypatch.setattr(channels, "queue_video_download", broker_down)
+    monkeypatch.setattr(download.process_channel_task, "apply_async", broker_down)
+    monkeypatch.setattr(download.download_video_task, "apply_async", broker_down)
     upload = "https://example.com/c3\nhttps://example.com/new\nhttps://youtu.be/abcdefghijk\n"
 
     created = channels.upload_channels(UploadFile(io.BytesIO(upload.encode())), db=db)
 
     assert [c.url for c in created] == ["https://example.com/new", "manual://uploads"]
-    assert db.query(channels.models.Video).filter_by(video_id="abcdefghijk").count() == 1
+    video = db.query(channels.models.Video).filter_by(video_id="abcdefghijk").one()
+    assert (video.status, video.celery_task_id) == ("failed", None)
     with pytest.raises(HTTPException) as refused:
         channels.upload_channels(UploadFile(io.BytesIO(b"\xff\xfe")), db=db)
     assert refused.value.status_code == 400
+
+
+def _list_videos(db, **params):
+    from app.api import videos
+
+    defaults = dict(channel_id=None, status=None, search=None, page=1, size=20,
+                    sort_by="created_at", sort_order="desc")
+    return videos.read_videos(db=db, **{**defaults, **params})
+
+
+def test_video_search_ignores_case_and_odd_numbers_and_sort_fields(db):
+    _api_stack()
+    from app import models
+
+    _add_video(db, 7, status="completed")
+    db.get(models.Video, 7).title = "Cairo Street Talk"
+    db.commit()
+
+    assert [v.id for v in _list_videos(db, search="cairo")["items"]] == [7]
+    assert [v.id for v in _list_videos(db, search="7")["items"]] == [7]
+    assert _list_videos(db, search="99999999999999999999")["total"] == 0
+    assert _list_videos(db, search="²")["total"] == 0
+    for bogus in ("channel", "metadata", "__init__"):
+        assert _list_videos(db, sort_by=bogus)["total"] == 1
+
+
+def test_no_transaction_is_held_open_during_the_asr_call(transcribe, monkeypatch, tmp_path):
+    open_sessions = []
+
+    class Session:
+        def __init__(self):
+            open_sessions.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+        def close(self):
+            open_sessions.remove(self)
+
+        def query(self, *entities):
+            return self
+
+        def filter(self, *criteria):
+            return self
+
+        def scalar(self):
+            return None
+
+        def first(self):
+            return None
+
+    sessions_open_during_asr = []
+
+    def asr(path, chunk_id, max_retries):
+        sessions_open_during_asr.append(len(open_sessions))
+        return "نص", {}
+
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"")
+    monkeypatch.setattr(transcribe.database, "SessionLocal", Session)
+    monkeypatch.setattr(transcribe.paths, "resolve", lambda path: path)
+    monkeypatch.setattr(transcribe, "transcribe_audio_file", asr)
+
+    transcribe.process_chunk_transcription(1, str(audio))
+    assert sessions_open_during_asr == [0]
+    assert open_sessions == []
+
+
+def test_values_the_database_rejects_are_client_errors(monkeypatch):
+    _api_stack()
+    monkeypatch.delenv("API_KEY", raising=False)
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+    from sqlalchemy.exc import DataError
+
+    from app import main
+
+    @main.app.get("/test-data-error")
+    def raise_data_error():
+        raise DataError("SELECT 1", {}, Exception("integer out of range"))
+
+    try:
+        response = TestClient(main.app).get("/test-data-error")
+    finally:
+        main.app.router.routes.pop()
+    assert response.status_code == 422
+
+
+def test_channel_upload_survives_rows_the_database_rejects(db, monkeypatch):
+    _api_stack()
+    import io
+
+    from fastapi import UploadFile
+    from sqlalchemy.exc import DataError
+
+    from app.api import channels
+
+    too_long = "https://example.com/" + "x" * 300
+    real_commit = db.commit
+
+    def strict_commit():
+        if any(getattr(row, "url", None) == too_long for row in db.new):
+            raise DataError("INSERT", {}, Exception("value too long for type character varying(255)"))
+        real_commit()
+
+    def dispatch_breaks_the_session(db, row):
+        db.add(channels.models.Channel(url="https://example.com/c3"))
+        db.flush()
+
+    monkeypatch.setattr(db, "commit", strict_commit)
+    monkeypatch.setattr(channels, "queue_channel_process", dispatch_breaks_the_session)
+    upload = f"{too_long}\nhttps://example.com/a\nhttps://example.com/b\n"
+
+    created = channels.upload_channels(UploadFile(io.BytesIO(upload.encode())), db=db)
+
+    assert [c.url for c in created] == ["https://example.com/a", "https://example.com/b"]
+
+
+def test_channel_transcription_logs_are_tagged_with_the_channel(transcribe, db, monkeypatch):
+    from app import models
+
+    _add_video(db, 1, status="completed")
+    db.add(models.AudioChunk(chunk_id="c", video_id=1, file_path="c.wav", transcript_text=""))
+    db.commit()
+    monkeypatch.setattr(transcribe.database, "SessionLocal", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+    monkeypatch.setattr(transcribe, "process_chunk_transcription", lambda cid, path, force=False: True)
+
+    transcribe.transcribe_channel_task.apply(args=(3,)).get()
+
+    messages = [log.message for log in db.query(models.ActivityLog).filter_by(channel_id=3)]
+    assert any(m.startswith("Starting transcription") for m in messages)
+    assert any(m.startswith("Transcription completed") for m in messages)

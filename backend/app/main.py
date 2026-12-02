@@ -1,6 +1,8 @@
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from . import models, database
 from .api import channels, videos, chunks, jobs, export, logs, settings, transcribe, qa
@@ -41,6 +43,13 @@ app.add_middleware(
 )
 
 # Include routers
+@app.exception_handler(DataError)
+def invalid_database_value(request: Request, exc: DataError) -> JSONResponse:
+    """Values the database rejects (e.g. ids beyond its integer range) are client errors."""
+    logger.warning(f"Rejected by the database on {request.url.path}: {exc.orig}")
+    return JSONResponse(status_code=422, content={"detail": "Value out of range or invalid for the database"})
+
+
 app.include_router(channels.router, prefix="/api/channels", tags=["channels"])
 app.include_router(videos.router, prefix="/api/videos", tags=["videos"])
 app.include_router(chunks.router, prefix="/api/chunks", tags=["chunks"])

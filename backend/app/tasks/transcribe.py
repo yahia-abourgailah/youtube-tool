@@ -306,16 +306,24 @@ def transcribe_audio_file(file_path: str, chunk_id: int, max_retries: int = 5) -
     return stitched, meta
 
 
+def _already_transcribed(chunk_id: int) -> bool:
+    """Whether the chunk already has a transcript, read in its own short transaction.
+
+    Keeps no transaction open across the ASR call, so PgBouncer can reuse the
+    server connection meanwhile.
+    """
+    with database.SessionLocal() as db:
+        text = db.query(models.AudioChunk.transcript_text).filter(models.AudioChunk.id == chunk_id).scalar()
+    return bool(text)
+
+
 def process_chunk_transcription(chunk_id: int, file_path: str, max_retries: int = 5, force: bool = False) -> bool:
     """
     Helper function to transcribe a single chunk via external ASR API.
     Creates its own DB session to be thread-safe.
     """
-    db = database.SessionLocal()
     try:
-        # Skip if already transcribed (handles replayed tasks after crash)
-        chunk = db.query(models.AudioChunk).filter(models.AudioChunk.id == chunk_id).first()
-        if chunk and chunk.transcript_text and not force:
+        if not force and _already_transcribed(chunk_id):
             return True
 
         if not os.path.exists(paths.resolve(file_path)):
@@ -329,34 +337,34 @@ def process_chunk_transcription(chunk_id: int, file_path: str, max_retries: int 
             logger.warning(f"Empty transcription for chunk {chunk_id}")
             return False
 
-        chunk = db.query(models.AudioChunk).filter(models.AudioChunk.id == chunk_id).first()
-        if chunk:
-            chunk.transcript_text = transcribed_text
-            if meta.get("asr_model"):
-                chunk.asr_model = meta["asr_model"]
-            if meta.get("asr_version"):
-                chunk.asr_version = meta["asr_version"]
-            if meta.get("language"):
-                chunk.language = meta["language"]
-            if meta.get("confidence") is not None:
-                chunk.confidence = meta["confidence"]
-            db.commit()
-            # Keep a .txt copy next to the audio so transcripts are recoverable
-            # even if the database is lost.
-            try:
-                txt_path = paths.transcript_path(file_path)
-                with open(txt_path, "w", encoding="utf-8") as f:
-                    f.write(transcribed_text.strip())
-            except Exception as e:
-                logger.warning(f"Could not write transcript sidecar for chunk {chunk_id}: {e}")
-            return True
-        return False
-
+        return _save_transcript(chunk_id, file_path, transcribed_text, meta)
     except Exception as e:
         logger.error(f"Error processing chunk {chunk_id}: {e}")
         return False
-    finally:
-        db.close()
+
+
+def _save_transcript(chunk_id: int, file_path: str, transcribed_text: str, meta: dict) -> bool:
+    """Store the transcript and provenance on the chunk, plus a ``.txt`` sidecar next to its audio."""
+    with database.SessionLocal() as db:
+        chunk = db.query(models.AudioChunk).filter(models.AudioChunk.id == chunk_id).first()
+        if not chunk:
+            return False
+        chunk.transcript_text = transcribed_text
+        if meta.get("asr_model"):
+            chunk.asr_model = meta["asr_model"]
+        if meta.get("asr_version"):
+            chunk.asr_version = meta["asr_version"]
+        if meta.get("language"):
+            chunk.language = meta["language"]
+        if meta.get("confidence") is not None:
+            chunk.confidence = meta["confidence"]
+        db.commit()
+    try:
+        with open(paths.transcript_path(file_path), "w", encoding="utf-8") as f:
+            f.write(transcribed_text.strip())
+    except Exception as e:
+        logger.warning(f"Could not write transcript sidecar for chunk {chunk_id}: {e}")
+    return True
 
 
 @dataclass
@@ -415,7 +423,8 @@ def _transcribe_chunks(db, chunk_rows: list, task_id: str, job_id: Optional[int]
                 _update_job(db, task_id, job_id, progress=round(processed / total * 100, 1))
 
 
-def _run_transcription_task(task_id: str, job_id: Optional[int], force: bool, label: str, select_chunks) -> str:
+def _run_transcription_task(task_id: str, job_id: Optional[int], force: bool, label: str, select_chunks,
+                            channel_id: Optional[int] = None) -> str:
     """Shared lifecycle of every transcription task.
 
     ``select_chunks(db, task_id)`` takes the video locks and returns
@@ -429,13 +438,13 @@ def _run_transcription_task(task_id: str, job_id: Optional[int], force: bool, la
         _update_job(db, task_id, job_id, status="processing")
         owned_video_ids, chunk_rows = select_chunks(db, task_id)
         if not chunk_rows:
-            activity_log.log_activity(db, f"No chunks to transcribe ({label}).")
+            activity_log.log_activity(db, f"No chunks to transcribe ({label}).", channel_id=channel_id)
             _update_job(db, task_id, job_id, status="completed", progress=100)
             return "No chunks to transcribe"
 
-        activity_log.log_activity(db, f"Starting transcription of {len(chunk_rows)} chunks ({label})")
+        activity_log.log_activity(db, f"Starting transcription of {len(chunk_rows)} chunks ({label})", channel_id=channel_id)
         _transcribe_chunks(db, chunk_rows, task_id, job_id, force, outcome)
-        activity_log.log_activity(db, f"Transcription completed ({label}). {outcome.summary()}")
+        activity_log.log_activity(db, f"Transcription completed ({label}). {outcome.summary()}", channel_id=channel_id)
         _update_job(db, task_id, job_id, status="completed", progress=100)
         return f"Transcription completed. {outcome.summary()}"
     except Exception as e:
@@ -469,7 +478,8 @@ def transcribe_channel_task(self, channel_id: int, force_retranscribe: bool = Fa
         query = db.query(models.AudioChunk).join(models.Video).filter(models.Video.channel_id == channel_id)
         return _lock_and_select(task_id, query if force_retranscribe else _untranscribed(query))
 
-    return _run_transcription_task(self.request.id, job_id, force_retranscribe, f"channel {channel_id}", select_chunks)
+    return _run_transcription_task(self.request.id, job_id, force_retranscribe, f"channel {channel_id}", select_chunks,
+                                   channel_id=channel_id)
 
 
 @celery_app.task(bind=True)
