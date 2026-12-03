@@ -54,6 +54,32 @@ class FakeRedis:
     def smembers(self, key):
         return set(self.sets.get(key, set()))
 
+    def pipeline(self, transaction=True):
+        return FakePipeline(self)
+
+
+class FakePipeline:
+    def __init__(self, redis):
+        self.redis = redis
+        self.calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def incr(self, key):
+        self.calls.append(lambda: self.redis.incr(key))
+        return self
+
+    def expire(self, key, seconds, nx=False):
+        self.calls.append(lambda: self.redis.expire(key, seconds))
+        return self
+
+    def execute(self):
+        return [call() for call in self.calls]
+
 
 @pytest.fixture
 def stack(monkeypatch):

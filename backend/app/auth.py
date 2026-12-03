@@ -60,8 +60,9 @@ def _failures_key(email: str) -> str:
 def authenticate(db: Session, email: str, password: str) -> models.User:
     """Return the active user for these credentials, or raise 401 (429 after repeated failures)."""
     attempts_key = _failures_key(email)
-    _redis.set(attempts_key, 0, nx=True, ex=LOGIN_LOCKOUT_SECONDS)
-    if _redis.incr(attempts_key) > MAX_LOGIN_FAILURES:
+    with _redis.pipeline(transaction=True) as pipe:
+        attempts, _ = pipe.incr(attempts_key).expire(attempts_key, LOGIN_LOCKOUT_SECONDS, nx=True).execute()
+    if attempts > MAX_LOGIN_FAILURES:
         raise HTTPException(status_code=429, detail="Too many failed logins; try again later")
 
     user = db.query(models.User).filter(models.User.email == email).first()
