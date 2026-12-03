@@ -125,10 +125,23 @@ def test_bad_credentials_are_indistinguishable_and_throttled(stack):
     assert wrong_password.status_code == unknown_user.status_code == 401
     assert wrong_password.json() == unknown_user.json()
 
-    for _ in range(4):
+    _, success = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
+    assert success.status_code == 200
+    for _ in range(5):
         _login(stack, VIEWER_EMAIL, "not-the-password")
     _, locked = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
     assert locked.status_code == 429
+
+
+def test_the_attempt_counter_is_taken_before_the_password_is_checked(stack, monkeypatch):
+    from app import auth
+
+    seen = []
+    real_verify = auth.verify_password
+    monkeypatch.setattr(auth, "verify_password", lambda h, p: seen.append(stack[2].values[auth._failures_key(VIEWER_EMAIL)]) or real_verify(h, p))
+
+    _login(stack, VIEWER_EMAIL, "not-the-password")
+    assert seen == [1]
 
 
 def test_requests_without_a_valid_session_are_rejected(stack):

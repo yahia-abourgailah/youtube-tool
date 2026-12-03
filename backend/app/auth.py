@@ -59,15 +59,14 @@ def _failures_key(email: str) -> str:
 
 def authenticate(db: Session, email: str, password: str) -> models.User:
     """Return the active user for these credentials, or raise 401 (429 after repeated failures)."""
-    failures = int(_redis.get(_failures_key(email)) or 0)
-    if failures >= MAX_LOGIN_FAILURES:
+    attempts_key = _failures_key(email)
+    _redis.set(attempts_key, 0, nx=True, ex=LOGIN_LOCKOUT_SECONDS)
+    if _redis.incr(attempts_key) > MAX_LOGIN_FAILURES:
         raise HTTPException(status_code=429, detail="Too many failed logins; try again later")
 
     user = db.query(models.User).filter(models.User.email == email).first()
     password_ok = verify_password(user.password_hash if user else _DUMMY_HASH, password)
     if not (user and password_ok and user.is_active):
-        _redis.incr(_failures_key(email))
-        _redis.expire(_failures_key(email), LOGIN_LOCKOUT_SECONDS)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     _redis.delete(_failures_key(email))
