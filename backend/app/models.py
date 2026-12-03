@@ -91,6 +91,7 @@ class ActivityLog(Base):
     id = Column(Integer, primary_key=True, index=True)
     video_id = Column(Integer, ForeignKey("videos.id"), nullable=True)
     channel_id = Column(Integer, ForeignKey("channels.id"), nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     message = Column(Text)
     level = Column(String(50), default="info") # info, warning, error
     created_at = Column(DateTime(timezone=True), server_default=func.now())

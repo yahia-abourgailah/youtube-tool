@@ -1,12 +1,14 @@
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from . import models, database
 from .api import auth as auth_api, channels, videos, chunks, jobs, export, logs, settings, transcribe, qa, users
 from . import auth
+from .utils import logging as activity_log
 import os
 import logging
 
@@ -41,7 +43,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include routers
+def _record_change(user_id: int, email: str, description: str) -> None:
+    try:
+        with database.SessionLocal() as db:
+            activity_log.log_activity(db, f"{email}: {description}", user_id=user_id)
+    except Exception as exc:
+        logger.error(f"Could not record audit entry for {email} ({description}): {exc}")
+
+
+@app.middleware("http")
+async def audit_changes(request: Request, call_next):
+    """Record every successful change in the activity log, with the user who made it."""
+    response = await call_next(request)
+    user = getattr(request.state, "user", None)
+    if user is not None and request.method not in auth.READ_METHODS and response.status_code < 400:
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        await run_in_threadpool(_record_change, user.id, user.email, f"{request.method} {target}")
+    return response
+
+
 @app.exception_handler(DataError)
 def invalid_database_value(request: Request, exc: DataError) -> JSONResponse:
     """Values the database rejects (e.g. ids beyond its integer range) are client errors."""

@@ -340,3 +340,26 @@ def test_only_admins_requeue_a_video_whose_chunks_a_download_would_delete(stack,
         assert db.get(models.Video, 2).status == "pending"
 
     assert admin.post("/api/videos/1/reset").status_code == 200
+
+
+def test_successful_changes_are_recorded_with_the_user_who_made_them(stack, monkeypatch):
+    from app import models
+    from app.tasks import download
+
+    monkeypatch.setattr(download.download_video_task, "apply_async", lambda *a, **k: None)
+    viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
+    operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
+    operator_id = _user_id(stack, OPERATOR_EMAIL)
+
+    viewer.get("/api/videos/")
+    viewer.post("/api/videos/retry-failed")
+    operator.post("/api/videos/1/reset?force=true")
+    operator.post("/api/videos/2/retry")
+
+    with stack[1]() as db:
+        entries = [(log.user_id, log.message) for log in db.query(models.ActivityLog).order_by(models.ActivityLog.id)]
+    assert entries == [
+        (_user_id(stack, VIEWER_EMAIL), f"{VIEWER_EMAIL}: signed in"),
+        (operator_id, f"{OPERATOR_EMAIL}: signed in"),
+        (operator_id, f"{OPERATOR_EMAIL}: POST /api/videos/2/retry"),
+    ]

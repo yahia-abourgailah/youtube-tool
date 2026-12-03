@@ -132,6 +132,7 @@ class Settings(BaseModel):
 class ActivityLogBase(BaseModel):
     video_id: Optional[int] = None
     channel_id: Optional[int] = None
+    user_id: Optional[int] = None
     message: str
     level: str = "info"
 

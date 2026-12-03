@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from .. import auth, database, models, schemas
+from ..utils import logging as activity_log
 
 router = APIRouter()
 
@@ -10,6 +11,7 @@ router = APIRouter()
 def login(credentials: schemas.LoginRequest, response: Response, db: Session = Depends(database.get_db)):
     user = auth.authenticate(db, credentials.email, credentials.password)
     auth.start_session(response, user.id)
+    activity_log.log_activity(db, f"{user.email}: signed in", user_id=user.id)
     return user
 
 
