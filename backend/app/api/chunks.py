@@ -13,7 +13,7 @@ from ..tasks.process import reprocess_long_chunks_task
 
 router = APIRouter()
 
-@router.post("/reprocess-lengthy")
+@router.post("/reprocess-lengthy", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def trigger_reprocess_lengthy(db: Session = Depends(database.get_db)):
     job = models.Job(job_type="maintenance", entity_id="chunk_refinement", status="pending")
     db.add(job)

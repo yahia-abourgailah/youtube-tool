@@ -113,6 +113,8 @@ def stack(monkeypatch):
             models.User(email=OPERATOR_EMAIL, password_hash=auth.hash_password(OPERATOR_PASSWORD), role="operator", is_active=True),
             models.Channel(id=3, url="https://example.com/c3", status="completed"),
             models.Video(id=1, video_id="yt1", channel_id=3, status="completed"),
+            models.Video(id=2, video_id="yt2", channel_id=3, status="failed"),
+            models.AudioChunk(chunk_id="yt1_0", video_id=1, file_path="yt1_0.wav", transcript_text="نص"),
         ])
         db.commit()
 
@@ -303,7 +305,7 @@ def test_viewers_read_operators_work_and_admins_destroy(stack, monkeypatch):
     assert anonymous.get("/api/stats").status_code == 401
     assert anonymous.get("/health").status_code == 200
     assert viewer.get("/api/stats").status_code == 200
-    assert viewer.get("/api/videos/").json()["total"] == 1
+    assert viewer.get("/api/videos/").json()["total"] == 2
     assert viewer.post("/api/videos/retry-failed").status_code == 403
     assert operator.post("/api/videos/retry-failed").status_code == 200
 
@@ -314,10 +316,27 @@ def test_viewers_read_operators_work_and_admins_destroy(stack, monkeypatch):
     assert admin.delete("/api/videos/999").status_code == 404
 
 
-def test_only_admins_reset_completed_videos(stack):
+def test_only_admins_requeue_a_video_whose_chunks_a_download_would_delete(stack, monkeypatch):
+    from app import models
+    from app.tasks import download
+
+    monkeypatch.setattr(download.download_video_task, "apply_async", lambda *a, **k: None)
     operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
 
+    assert operator.post("/api/videos/1/stop").status_code == 409
     assert operator.post("/api/videos/1/reset?force=true").status_code == 403
-    assert admin.post("/api/videos/1/reset?force=true").status_code == 200
-    assert operator.post("/api/videos/1/reset").status_code == 200
+    assert operator.post("/api/videos/1/retry?force=true").status_code == 403
+    assert operator.post("/api/videos/1/refine-vad").status_code == 403
+    assert operator.post("/api/chunks/reprocess-lengthy").status_code == 403
+
+    with stack[1]() as db:
+        db.get(models.Video, 1).status = "failed"
+        db.commit()
+    assert operator.post("/api/videos/1/reset").status_code == 403
+    assert operator.post("/api/videos/retry-failed").json()["message"] == "Retry triggered for 1 videos"
+    with stack[1]() as db:
+        assert db.get(models.Video, 1).status == "failed"
+        assert db.get(models.Video, 2).status == "pending"
+
+    assert admin.post("/api/videos/1/reset").status_code == 200

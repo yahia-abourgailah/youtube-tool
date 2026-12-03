@@ -339,11 +339,12 @@ def test_retry_skips_videos_that_are_already_queued(db, monkeypatch):
     live.celery_task_id = "live-task"
     db.commit()
 
-    videos.retry_all_videos(db=db)
-    videos.retry_failed_videos(db=db)
+    admin = videos.models.User(id=1, role="admin", is_active=True)
+    videos.retry_all_videos(db=db, user=admin)
+    videos.retry_failed_videos(db=db, user=admin)
     assert queued == [1, 2, 1, 2]
     with pytest.raises(HTTPException) as refused:
-        videos.retry_video(3, db=db)
+        videos.retry_video(3, db=db, user=admin)
     assert refused.value.status_code == 409
 
 
