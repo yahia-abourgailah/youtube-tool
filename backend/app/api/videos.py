@@ -5,6 +5,8 @@ from typing import List, Optional
 from .. import models, schemas, database
 from ..tasks.download import queue_video_download
 from ..utils import storage, deletion
+from .. import auth
+from ..roles import Role
 import logging
 
 logger = logging.getLogger(__name__)
@@ -143,7 +145,8 @@ def stop_video_task(video_id: int, db: Session = Depends(database.get_db)):
     return {"message": "Task stopped (force cleared)"}
 
 @router.post("/{video_id}/reset")
-def reset_video(video_id: int, force: bool = False, db: Session = Depends(database.get_db)):
+def reset_video(video_id: int, force: bool = False, db: Session = Depends(database.get_db),
+                user: models.User = Depends(auth.current_user)):
     video = db.query(models.Video).filter(models.Video.id == video_id).first()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
@@ -152,6 +155,8 @@ def reset_video(video_id: int, force: bool = False, db: Session = Depends(databa
             status_code=400,
             detail="Video is already completed. Resetting re-downloads it and deletes its chunks and transcripts; pass force=true to confirm.",
         )
+    if video.status == "completed" and not auth.has_role(user, Role.ADMIN):
+        raise HTTPException(status_code=403, detail="Resetting a completed video requires the admin role")
     
     video.status = "pending"
     video.celery_task_id = None
@@ -173,7 +178,7 @@ def refine_vad_video(video_id: int, db: Session = Depends(database.get_db)):
     return {"message": "VAD refinement triggered", "task_id": task.id}
 
 
-@router.post("/cleanup")
+@router.post("/cleanup", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def cleanup_storage(db: Session = Depends(database.get_db)):
     """Delete raw downloads and legacy transcript files, keeping processed chunks."""
     videos = db.query(models.Video).filter(models.Video.status.in_(["completed", "failed"])).all()
@@ -183,7 +188,7 @@ def cleanup_storage(db: Session = Depends(database.get_db)):
     return {"message": f"Cleanup completed. Deleted {deleted_count} source/auxiliary files."}
 
 
-@router.delete("/{video_id}")
+@router.delete("/{video_id}", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def delete_video(video_id: int, db: Session = Depends(database.get_db)):
     """Delete a video, its chunks, jobs and audio files."""
     video = db.query(models.Video).filter(models.Video.id == video_id).first()

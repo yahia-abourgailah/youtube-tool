@@ -14,8 +14,6 @@ REPO_ROOT = os.path.dirname(BACKEND_ROOT)
 sys.path.insert(0, BACKEND_ROOT)
 sys.path.insert(0, REPO_ROOT)
 
-API_KEY = "s3cret"
-NOW = 1_000_000.0
 
 
 class FakeRedis:
@@ -266,72 +264,6 @@ def test_finetune_path_resolution_handles_every_stored_form(monkeypatch, tmp_pat
     assert prepare_finetune.resolve_chunk_path("/home/u/repo/data/x.wav") == "/home/u/repo/data/x.wav"
 
 
-@pytest.fixture
-def client(monkeypatch):
-    pytest.importorskip("fastapi")
-    pytest.importorskip("httpx")
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from app import security
-
-    monkeypatch.setenv("API_KEY", API_KEY)
-    app = FastAPI()
-    app.add_middleware(security.APIKeyMiddleware)
-
-    @app.get("/api/chunks/{chunk_id}/audio")
-    def audio(chunk_id: str):
-        return {"chunk": chunk_id}
-
-    @app.post("/api/chunks/{chunk_id}/audio")
-    def overwrite_audio(chunk_id: str):
-        return {"chunk": chunk_id}
-
-    return TestClient(app)
-
-
-def test_non_ascii_api_key_is_rejected_with_401(client):
-    assert client.get("/api/chunks/a/audio", headers={"Authorization": "Bearer مفتاح".encode()}).status_code == 401
-    assert client.get("/api/chunks/a/audio", headers={"X-API-Key": API_KEY}).status_code == 200
-
-
-def test_api_key_in_the_query_string_is_no_longer_accepted(client):
-    assert client.get(f"/api/chunks/a/audio?api_key={API_KEY}").status_code == 401
-
-
-def test_signed_url_grants_get_access_to_its_own_path_only(client):
-    from app import security
-
-    url = security.signed_url("/api/chunks/a/audio?d=3", API_KEY)
-    assert API_KEY not in url
-    assert client.get(url).status_code == 200
-    assert client.post(url).status_code == 401
-    assert client.get(url.replace("/chunks/a/", "/chunks/b/")).status_code == 401
-    assert client.get(url[:-1] + ("0" if url[-1] != "0" else "1")).status_code == 401
-
-
-def test_signed_url_expires_and_only_signs_api_paths():
-    pytest.importorskip("starlette")
-    from app import security
-
-    url = security.signed_url("/api/export/csv", API_KEY, now=NOW)
-    params = dict(pair.split("=") for pair in url.split("?", 1)[1].split("&"))
-    path = "/api/export/csv"
-
-    assert security.signature_valid(path, params["expires"], params["signature"], API_KEY, now=NOW)
-    expired = NOW + security.SIGNED_URL_TTL_SECONDS + 1
-    assert not security.signature_valid(path, params["expires"], params["signature"], API_KEY, now=expired)
-    assert not security.signature_valid(path, "not-a-number", params["signature"], API_KEY, now=NOW)
-    assert not security.signature_valid(path, "9" * 5000, params["signature"], API_KEY, now=NOW)
-    assert not security.signature_valid(path, params["expires"], "مفتاح", API_KEY, now=NOW)
-    for unsignable in ("/docs", "/api/signed-url", "/api/videos/", "/api/chunks/a/audio/../../videos"):
-        with pytest.raises(ValueError):
-            security.signed_url(unsignable, API_KEY)
-    forged_expiry = str(int(NOW) + 60)
-    forged = security._signature("/api/signed-url", int(forged_expiry), API_KEY)
-    assert not security.signature_valid("/api/signed-url", forged_expiry, forged, API_KEY, now=NOW)
-
-
 def test_pause_free_speech_is_capped_at_the_quietest_point():
     pytest.importorskip("pydub")
     from pydub import AudioSegment
@@ -366,13 +298,14 @@ def test_resetting_a_completed_video_needs_force(db):
 
     from app.api import videos
 
+    admin = videos.models.User(id=1, role="admin", is_active=True)
     _add_video(db, 1, status="completed")
     with pytest.raises(HTTPException) as refused:
-        videos.reset_video(1, db=db)
+        videos.reset_video(1, db=db, user=admin)
     assert refused.value.status_code == 400
     assert db.get(videos.models.Video, 1).status == "completed"
 
-    videos.reset_video(1, force=True, db=db)
+    videos.reset_video(1, force=True, db=db, user=admin)
     assert db.get(videos.models.Video, 1).status == "pending"
 
 
@@ -437,13 +370,6 @@ def test_lock_is_released_when_the_transcription_job_cannot_be_saved(transcribe)
     assert transcribe._redis.get(transcribe._video_lock_key(7)) is None
 
 
-def test_unicode_digit_expiry_is_rejected_not_crashing():
-    pytest.importorskip("starlette")
-    from app import security
-
-    assert not security.signature_valid("/api/videos/", "\u00b2", "x", API_KEY, now=NOW)
-
-
 def test_temp_download_is_removed_when_ffmpeg_fails(monkeypatch, tmp_path):
     pytest.importorskip("pytubefix")
     import subprocess
@@ -480,22 +406,26 @@ def test_temp_download_is_removed_when_ffmpeg_fails(monkeypatch, tmp_path):
     assert os.listdir(tmp_path) == []
 
 
-def test_unauthorized_response_keeps_cors_headers_and_params_are_bounded(monkeypatch):
+def test_unauthorized_response_keeps_cors_headers_and_params_are_bounded():
     _api_stack()
+    pytest.importorskip("argon2")
     from fastapi.testclient import TestClient
 
+    from app import auth, models
     from app.main import app
 
-    monkeypatch.setenv("API_KEY", API_KEY)
     client = TestClient(app)
     origin = "http://localhost:5173"
     denied = client.get("/api/videos/", headers={"Origin": origin})
     assert denied.status_code == 401
     assert denied.headers.get("access-control-allow-origin") == origin
 
-    auth = {"X-API-Key": API_KEY}
-    assert client.get("/api/qa/report?sample_limit=-1", headers=auth).status_code == 422
-    assert client.post("/api/logs/prune?days=99999999", headers=auth).status_code == 422
+    app.dependency_overrides[auth.current_user] = lambda: models.User(id=1, role="admin", is_active=True)
+    try:
+        assert client.get("/api/qa/report?sample_limit=-1").status_code == 422
+        assert client.post("/api/logs/prune?days=99999999").status_code == 422
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_settings_reject_min_chunk_longer_than_max(monkeypatch):
@@ -717,9 +647,8 @@ def test_no_transaction_is_held_open_during_the_asr_call(transcribe, monkeypatch
     assert open_sessions == []
 
 
-def test_values_the_database_rejects_are_client_errors(monkeypatch):
+def test_values_the_database_rejects_are_client_errors():
     _api_stack()
-    monkeypatch.delenv("API_KEY", raising=False)
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
     from sqlalchemy.exc import DataError

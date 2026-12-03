@@ -2,12 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from .. import models, schemas, database
+from .. import auth
+from ..roles import Role
 from ..tasks.maintenance import prune_activity_logs_task
 
 router = APIRouter()
 MAX_PRUNE_DAYS = 36500
 
-@router.post("/prune")
+@router.post("/prune", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def prune_logs(days: int = Query(90, le=MAX_PRUNE_DAYS)):
     """Delete activity logs older than the given number of days (0 disables)."""
     if days < 0:

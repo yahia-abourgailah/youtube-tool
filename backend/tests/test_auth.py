@@ -16,6 +16,9 @@ ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "admin-password-1"
 VIEWER_EMAIL = "viewer@example.com"
 VIEWER_PASSWORD = "viewer-password-1"
+OPERATOR_EMAIL = "operator@example.com"
+OPERATOR_PASSWORD = "operator-password-1"
+PUBLIC_ROUTES = {"/", "/health", "/api/auth/login", "/api/auth/logout"}
 
 
 class FakeRedis:
@@ -90,7 +93,6 @@ def stack(monkeypatch):
 
     from app import auth, database, main, models
 
-    monkeypatch.delenv("API_KEY", raising=False)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     database.Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
@@ -108,6 +110,9 @@ def stack(monkeypatch):
         db.add_all([
             models.User(email=ADMIN_EMAIL, password_hash=auth.hash_password(ADMIN_PASSWORD), role="admin", is_active=True),
             models.User(email=VIEWER_EMAIL, password_hash=auth.hash_password(VIEWER_PASSWORD), role="viewer", is_active=True),
+            models.User(email=OPERATOR_EMAIL, password_hash=auth.hash_password(OPERATOR_PASSWORD), role="operator", is_active=True),
+            models.Channel(id=3, url="https://example.com/c3", status="completed"),
+            models.Video(id=1, video_id="yt1", channel_id=3, status="completed"),
         ])
         db.commit()
 
@@ -184,7 +189,7 @@ def test_only_admins_manage_users(stack):
 
     assert viewer.get("/api/users/").status_code == 403
     assert viewer.post("/api/users/", json={"email": "x@example.com", "password": "long-enough-1"}).status_code == 403
-    assert [u["email"] for u in admin.get("/api/users/").json()] == [ADMIN_EMAIL, VIEWER_EMAIL]
+    assert [u["email"] for u in admin.get("/api/users/").json()] == [ADMIN_EMAIL, OPERATOR_EMAIL, VIEWER_EMAIL]
 
 
 def test_admin_creates_users_with_validated_input(stack):
@@ -264,3 +269,55 @@ def test_create_admin_command_creates_and_recovers_admins(stack, monkeypatch):
         assert db.query(models.User).filter_by(email="other@example.com").count() == 0
     with pytest.raises(ValueError):
         cli.create_admin("not-an-email", "long-enough-1")
+
+
+def _dependencies(dependant):
+    for dependency in dependant.dependencies:
+        yield dependency.call
+        yield from _dependencies(dependency)
+
+
+def test_every_route_outside_the_public_list_requires_a_login():
+    from fastapi.routing import APIRoute
+
+    from app import auth, main
+
+    unprotected = [
+        route.path for route in main.app.routes
+        if isinstance(route, APIRoute)
+        and route.path not in PUBLIC_ROUTES
+        and auth.current_user not in set(_dependencies(route.dependant))
+    ]
+    assert unprotected == []
+
+
+def test_viewers_read_operators_work_and_admins_destroy(stack, monkeypatch):
+    from app.tasks import download
+
+    monkeypatch.setattr(download.download_video_task, "apply_async", lambda *a, **k: None)
+    viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
+    operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
+    admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
+    anonymous = stack[3](stack[0])
+
+    assert anonymous.get("/api/stats").status_code == 401
+    assert anonymous.get("/health").status_code == 200
+    assert viewer.get("/api/stats").status_code == 200
+    assert viewer.get("/api/videos/").json()["total"] == 1
+    assert viewer.post("/api/videos/retry-failed").status_code == 403
+    assert operator.post("/api/videos/retry-failed").status_code == 200
+
+    assert operator.post("/api/settings/", json={}).status_code == 403
+    assert operator.post("/api/logs/prune").status_code == 403
+    assert operator.delete("/api/videos/1").status_code == 403
+    assert operator.delete("/api/channels/3").status_code == 403
+    assert admin.delete("/api/videos/999").status_code == 404
+
+
+def test_only_admins_reset_completed_videos(stack):
+    operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
+    admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
+
+    assert operator.post("/api/videos/1/reset?force=true").status_code == 403
+    assert admin.post("/api/videos/1/reset?force=true").status_code == 200
+    assert operator.post("/api/videos/1/reset").status_code == 200

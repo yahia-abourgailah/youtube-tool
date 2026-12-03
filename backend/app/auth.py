@@ -28,6 +28,7 @@ SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_HOURS", "12")) * 3600
 SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
 MAX_LOGIN_FAILURES = 5
 LOGIN_LOCKOUT_SECONDS = 15 * 60
+READ_METHODS = frozenset({"GET", "HEAD"})
 
 _redis = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
 _hasher = PasswordHasher()
@@ -131,6 +132,14 @@ def require_role(minimum: Role) -> Callable[..., models.User]:
             raise HTTPException(status_code=403, detail=f"Requires the {minimum.value} role")
         return user
     return dependency
+
+
+def require_access(request: Request, user: models.User = Depends(current_user)) -> models.User:
+    """Default guard for every API router: viewers may read, any other method needs operator."""
+    minimum = Role.VIEWER if request.method in READ_METHODS else Role.OPERATOR
+    if not has_role(user, minimum):
+        raise HTTPException(status_code=403, detail=f"Requires the {minimum.value} role")
+    return user
 
 
 def active_admin_count(db: Session, excluding: Optional[int] = None) -> int:

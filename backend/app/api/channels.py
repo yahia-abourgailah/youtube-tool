@@ -7,6 +7,8 @@ from typing import List
 from .. import models, schemas, database
 from ..tasks.download import queue_channel_process, queue_video_download
 from ..utils import deletion
+from .. import auth
+from ..roles import Role
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +144,7 @@ def reset_channel(channel_id: int, db: Session = Depends(database.get_db)):
     return {"message": "Channel reset"}
 
 
-@router.delete("/{channel_id}")
+@router.delete("/{channel_id}", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def delete_channel(channel_id: int, db: Session = Depends(database.get_db)):
     """Delete a channel, all its videos, chunks, jobs and files."""
     channel = db.query(models.Channel).filter(models.Channel.id == channel_id).first()
