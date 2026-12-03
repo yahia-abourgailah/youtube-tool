@@ -1,0 +1,15 @@
+pytest
+httpx<0.28
+fastapi==0.109.0
+sqlalchemy==2.0.25
+python-dotenv==1.0.1
+celery==5.6.2
+redis==7.1
+pytubefix==11.2.1
+pydub==0.25.1
+requests
+datasets==3.1.0
+pandas==2.2.0
+numpy==1.26.3
+pyarrow==17.0.0
+python-multipart==0.0.6

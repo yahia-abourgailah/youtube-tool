@@ -1,10 +1,11 @@
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 from typing import List, Optional
 from datetime import datetime
 
 class ChannelBase(BaseModel):
     url: str # More permissive than HttpUrl
     name: Optional[str] = None
+    speaker: Optional[str] = None
 
 class ChannelCreate(ChannelBase):
     pass
@@ -15,6 +16,15 @@ class ExportRequest(BaseModel):
     private: bool = True
     channel_ids: Optional[List[int]] = None
     channel_names: Optional[dict[str, str]] = None
+    split: bool = False
+    val_ratio: float = Field(0.05, ge=0, lt=1)
+    test_ratio: float = Field(0.05, ge=0, lt=1)
+
+    @model_validator(mode="after")
+    def _holdout_leaves_training_data(self):
+        if self.split and not 0 < self.val_ratio + self.test_ratio < 1:
+            raise ValueError("val_ratio + test_ratio must be greater than 0 and less than 1")
+        return self
 
 class TranscribeRequest(BaseModel):
     channel_ids: Optional[List[int]] = None
@@ -56,6 +66,10 @@ class AudioChunkBase(BaseModel):
     start_time: float
     end_time: float
     transcript_text: str
+    asr_model: Optional[str] = None
+    asr_version: Optional[str] = None
+    confidence: Optional[float] = None
+    language: Optional[str] = None
 
 class AudioChunk(AudioChunkBase):
     id: int
@@ -87,20 +101,29 @@ class Job(JobBase):
     class Config:
         from_attributes = True
 
+SPLIT_SETTING_FIELDS = (
+    "sample_rate", "silence_thresh", "min_silence_len", "min_chunk_len", "max_chunk_len",
+    "vad_threshold", "min_speech_duration_ms",
+)
+
+
 class Settings(BaseModel):
+    """Processing settings and their defaults; the single source of truth for both."""
+
     sample_rate: int = 16000
     silence_thresh: int = -40
     min_silence_len: int = 700
-    min_chunk_len: int = 1000
-    max_chunk_len: int = 20000
+    min_chunk_len: int = 5000
+    max_chunk_len: int = 30000
     retry_count: int = 3
-    transcription_prompt: str = """Transcribe this audio file accurately in Egyptian Arabic. 
-- Use Egyptian dialect spelling (Ammiya).
-- Don't convert to formal Arabic.
-- Use punctuation appropriately based on the audio.
-- Only provide the transcribed text without additional commentary."""
     vad_threshold: float = 0.25
     min_speech_duration_ms: int = 250
+    auto_transcribe: bool = True
+    auto_retry: bool = True
+
+    def split_kwargs(self) -> dict:
+        """Keyword arguments for ``audio.split_audio_on_vad``."""
+        return {name: getattr(self, name) for name in SPLIT_SETTING_FIELDS}
 
 class ActivityLogBase(BaseModel):
     video_id: Optional[int] = None

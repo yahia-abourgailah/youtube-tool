@@ -15,10 +15,8 @@ engine_args = {
 
 if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
     engine_args["connect_args"] = {"check_same_thread": False, "timeout": 30}
-else:
-    # MySQL specific args can be added here if needed, 
-    # but pool_size/max_overflow are already there
-    pass
+elif SQLALCHEMY_DATABASE_URL.startswith("postgresql+psycopg"):
+    engine_args["connect_args"] = {"prepare_threshold": None}
 
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL, 

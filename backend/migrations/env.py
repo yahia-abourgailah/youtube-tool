@@ -22,7 +22,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), '..')))
 
 from app.models import Base
-from app.database import SQLALCHEMY_DATABASE_URL
+from app.database import SQLALCHEMY_DATABASE_URL, engine
 
 target_metadata = Base.metadata
 
@@ -53,8 +53,7 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
-    from sqlalchemy import create_engine
-    connectable = create_engine(SQLALCHEMY_DATABASE_URL)
+    connectable = engine
 
     with connectable.connect() as connection:
         context.configure(

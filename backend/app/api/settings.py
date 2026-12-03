@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, HTTPException
 from .. import schemas
 from ..utils import settings as settings_util
 
@@ -10,7 +10,9 @@ def read_settings():
 
 @router.post("/", response_model=schemas.Settings)
 def update_settings(settings: schemas.Settings):
-    settings_util.save_settings(settings.dict())
+    if not 0 < settings.min_chunk_len <= settings.max_chunk_len:
+        raise HTTPException(status_code=422, detail="min_chunk_len must be positive and not greater than max_chunk_len")
+    settings_util.save_settings(settings.model_dump())
     return settings
 
 @router.post("/reset", response_model=schemas.Settings)

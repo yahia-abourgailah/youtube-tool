@@ -48,7 +48,12 @@ def create_hf_dataset_with_subsets(chunks_by_channel: Dict[str, List[Dict[str, A
             "duration": Value("float32"),
             "original_video_id": Value("string"),
             "channel_name": Value("string"),
-            "channel_url": Value("string")
+            "channel_url": Value("string"),
+            "speaker": Value("string"),
+            "asr_model": Value("string"),
+            "asr_version": Value("string"),
+            "confidence": Value("float32"),
+            "language": Value("string")
         })
         
         for channel_name, chunks_data in chunks_by_channel.items():
@@ -77,7 +82,7 @@ def create_hf_dataset_with_subsets(chunks_by_channel: Dict[str, List[Dict[str, A
         return None
 
 def sanitize_config_name(name: str) -> str:
-    """
+    r"""
     Sanitize channel name to be a valid HuggingFace config/split name.
     HuggingFace split names should match '^\w+(\.\w+)*$', which means 
     alphanumeric, underscores, and dots only (no hyphens).
@@ -130,4 +135,21 @@ def push_to_hub(dataset, repo_id: str, token: str, private: bool = True):
         return True
     except Exception as e:
         logger.error(f"Error pushing to Hub: {str(e)}", exc_info=True)
+        return False
+
+
+HUB_SPLIT_NAMES = {"train": "train", "val": "validation", "test": "test"}
+
+
+def push_splits_to_hub(splits_by_channel: Dict[str, Dict[str, Any]], repo_id: str, token: str, private: bool = True):
+    """Push each channel as its own Hub config holding its train/validation/test splits."""
+    try:
+        for config_name, parts in splits_by_channel.items():
+            logger.info(f"Pushing config '{config_name}' with splits {list(parts)} to {repo_id}...")
+            hub_splits = DatasetDict({HUB_SPLIT_NAMES[name]: ds for name, ds in parts.items()})
+            hub_splits.push_to_hub(repo_id, config_name=config_name, token=token, private=private)
+        logger.info(f"Successfully pushed split dataset to {repo_id}")
+        return True
+    except Exception as e:
+        logger.error(f"Error pushing splits to Hub: {str(e)}", exc_info=True)
         return False
