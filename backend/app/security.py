@@ -18,7 +18,7 @@ from typing import Optional
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json"}
+PUBLIC_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json", "/api/auth/login"}
 SIGNED_URL_TTL_SECONDS = 300
 SIGNABLE_PATH = re.compile(r"/api/(chunks/[^/]+/audio|export/download|export/csv)")
 MAX_EXPIRES_DIGITS = 12

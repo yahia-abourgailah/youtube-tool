@@ -5,7 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from . import models, database
-from .api import channels, videos, chunks, jobs, export, logs, settings, transcribe, qa
+from .api import auth as auth_api, channels, videos, chunks, jobs, export, logs, settings, transcribe, qa, users
 from .security import APIKeyMiddleware, configured_api_key, signed_url
 import os
 import logging
@@ -50,6 +50,8 @@ def invalid_database_value(request: Request, exc: DataError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": "Value out of range or invalid for the database"})
 
 
+app.include_router(auth_api.router, prefix="/api/auth", tags=["auth"])
+app.include_router(users.router, prefix="/api/users", tags=["users"])
 app.include_router(channels.router, prefix="/api/channels", tags=["channels"])
 app.include_router(videos.router, prefix="/api/videos", tags=["videos"])
 app.include_router(chunks.router, prefix="/api/chunks", tags=["chunks"])

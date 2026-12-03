@@ -1,6 +1,10 @@
-from pydantic import BaseModel, Field, HttpUrl, model_validator
+import re
+
+from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 from typing import List, Optional
 from datetime import datetime
+
+from .roles import Role
 
 class ChannelBase(BaseModel):
     url: str # More permissive than HttpUrl
@@ -160,3 +164,60 @@ class ChunkStats(BaseModel):
     min_duration: float
     max_duration: float
     total_duration: float
+
+
+EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+MIN_PASSWORD_LENGTH = 10
+MAX_PASSWORD_LENGTH = 128
+MAX_EMAIL_LENGTH = 255
+
+def normalize_email(value: str) -> str:
+    """Lower-cased, trimmed email; ValueError when it does not look like one."""
+    email = value.strip().lower()
+    if len(email) > MAX_EMAIL_LENGTH or not EMAIL_PATTERN.fullmatch(email):
+        raise ValueError("Enter a valid email address")
+    return email
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(max_length=MAX_EMAIL_LENGTH)
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(max_length=MAX_PASSWORD_LENGTH)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+
+
+class UserCreate(BaseModel):
+    email: str
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+    role: Role = Role.VIEWER
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class UserUpdate(BaseModel):
+    role: Optional[Role] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(None, min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+
+
+class User(BaseModel):
+    id: int
+    email: str
+    role: Role
+    is_active: bool
+    created_at: Optional[datetime] = None
+    last_login_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
