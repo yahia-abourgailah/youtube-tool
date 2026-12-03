@@ -57,8 +57,7 @@ async def audit_changes(request: Request, call_next):
     response = await call_next(request)
     user = getattr(request.state, "user", None)
     if user is not None and request.method not in auth.READ_METHODS and response.status_code < 400:
-        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-        await run_in_threadpool(_record_change, user.id, user.email, f"{request.method} {target}")
+        await run_in_threadpool(_record_change, user.id, user.email, f"{request.method} {request.url.path}")
     return response
 
 

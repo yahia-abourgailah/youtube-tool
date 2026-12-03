@@ -354,7 +354,7 @@ def test_successful_changes_are_recorded_with_the_user_who_made_them(stack, monk
     viewer.get("/api/videos/")
     viewer.post("/api/videos/retry-failed")
     operator.post("/api/videos/1/reset?force=true")
-    operator.post("/api/videos/2/retry")
+    operator.post("/api/videos/2/retry?force=false")
 
     with stack[1]() as db:
         entries = [(log.user_id, log.message) for log in db.query(models.ActivityLog).order_by(models.ActivityLog.id)]
@@ -363,3 +363,7 @@ def test_successful_changes_are_recorded_with_the_user_who_made_them(stack, monk
         (operator_id, f"{OPERATOR_EMAIL}: signed in"),
         (operator_id, f"{OPERATOR_EMAIL}: POST /api/videos/2/retry"),
     ]
+
+    assert all(log["user_id"] is None for log in viewer.get("/api/logs/").json())
+    admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
+    assert f"{OPERATOR_EMAIL}: POST /api/videos/2/retry" in [log["message"] for log in admin.get("/api/logs/").json()]

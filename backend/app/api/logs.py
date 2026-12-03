@@ -22,9 +22,13 @@ def read_logs(
     video_id: Optional[int] = None,
     channel_id: Optional[int] = None,
     limit: int = 50,
-    db: Session = Depends(database.get_db)
+    db: Session = Depends(database.get_db),
+    user: models.User = Depends(auth.current_user),
 ):
+    """Pipeline activity; audit entries (who did what) are only listed for admins."""
     query = db.query(models.ActivityLog)
+    if not auth.has_role(user, Role.ADMIN):
+        query = query.filter(models.ActivityLog.user_id == None)
     if video_id:
         query = query.filter(models.ActivityLog.video_id == video_id)
     if channel_id:
