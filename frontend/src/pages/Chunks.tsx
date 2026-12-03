@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
-import { getChunks, getChunkCounts, reprocessChunks, updateChunkTranscript, deleteChunk, signedUrl } from '../api';
+import { getChunks, getChunkCounts, reprocessChunks, updateChunkTranscript, deleteChunk, chunkAudioUrl } from '../api';
 import { Play, Pause, Search, RefreshCw, Scissors, Pencil, Save, X, Trash2 } from 'lucide-react';
+import { useAuth } from '../useAuth';
 
 type TranscriptFilter = 'all' | 'transcribed' | 'untranscribed';
 
@@ -11,6 +12,7 @@ const FILTER_TABS: { key: TranscriptFilter; label: string }[] = [
 ];
 
 const Chunks = () => {
+    const { can } = useAuth();
     const [chunks, setChunks] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [playingId, setPlayingId] = useState<string | null>(null);
@@ -127,13 +129,9 @@ const Chunks = () => {
                 }
                 resolve();
             };
-            signedUrl(`/api/chunks/${id}/audio?d=${chunk?.duration || 0}`)
-                .then((url) => {
-                    if (activeChunkRef.current !== id) return resolve();
-                    audio.src = url;
-                    audio.load();
-                })
-                .catch(() => resolve());
+            audio.onerror = () => resolve();
+            audio.src = chunkAudioUrl(id, chunk?.duration || 0);
+            audio.load();
         });
     };
 
@@ -227,8 +225,8 @@ const Chunks = () => {
                 <button
                     className="btn btn-primary"
                     onClick={handleRefine}
-                    disabled={refining}
-                    title="Find and split chunks that are too long"
+                    disabled={refining || !can('admin')}
+                    title={can('admin') ? 'Find and split chunks that are too long' : 'Requires the admin role'}
                 >
                     {refining ? <RefreshCw className="animate-spin" size={18} /> : <Scissors size={18} />}
                     {refining ? ' Starting...' : ' Refine Lengthy Chunks'}
@@ -289,7 +287,7 @@ const Chunks = () => {
                             <Trash2
                                 size={16}
                                 onClick={() => handleDelete(chunk.chunk_id)}
-                                style={{ cursor: 'pointer', color: '#ef4444', opacity: 0.6 }}
+                                style={{ cursor: 'pointer', color: '#ef4444', opacity: 0.6, display: can('admin') ? undefined : 'none' }}
                                 onMouseEnter={e => (e.currentTarget.style.opacity = '1')}
                                 onMouseLeave={e => (e.currentTarget.style.opacity = '0.6')}
                             />
@@ -357,7 +355,7 @@ const Chunks = () => {
                         ) : (
                             <div style={{ position: 'relative' }}>
                                 <div
-                                    onClick={() => { setEditingId(chunk.chunk_id); setEditText(chunk.transcript_text || ''); }}
+                                    onClick={() => { if (!can('operator')) return; setEditingId(chunk.chunk_id); setEditText(chunk.transcript_text || ''); }}
                                     style={{
                                         backgroundColor: 'var(--bg-primary)',
                                         padding: '0.8rem',
@@ -367,14 +365,14 @@ const Chunks = () => {
                                         color: 'var(--text-primary)',
                                         direction: 'rtl',
                                         fontFamily: 'serif',
-                                        cursor: 'pointer'
+                                        cursor: can('operator') ? 'pointer' : 'default'
                                     }}
                                 >
                                     {chunk.transcript_text || (
                                         <span style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>Not transcribed yet</span>
                                     )}
                                 </div>
-                                <Pencil
+                                {can('operator') && <Pencil
                                     size={14}
                                     onClick={() => { setEditingId(chunk.chunk_id); setEditText(chunk.transcript_text || ''); }}
                                     style={{
@@ -385,7 +383,7 @@ const Chunks = () => {
                                         color: 'var(--text-secondary)',
                                         opacity: 0.6
                                     }}
-                                />
+                                />}
                             </div>
                         )}
                     </div>

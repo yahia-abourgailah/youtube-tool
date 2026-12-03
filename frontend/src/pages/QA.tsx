@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
 import { getQaReport, pruneLogs } from '../api';
+import { useAuth } from '../useAuth';
 
 const QA = () => {
+    const { can } = useAuth();
     const [report, setReport] = useState<any>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -61,9 +63,9 @@ const QA = () => {
                     <button className="btn" onClick={load} disabled={loading}>
                         <RefreshCw size={16} /> Rescan
                     </button>
-                    <button className="btn" onClick={handlePrune} disabled={pruning}>
+                    {can('admin') && <button className="btn" onClick={handlePrune} disabled={pruning}>
                         <Trash2 size={16} /> {pruning ? 'Pruning...' : 'Prune old logs'}
-                    </button>
+                    </button>}
                 </div>
             </div>
 

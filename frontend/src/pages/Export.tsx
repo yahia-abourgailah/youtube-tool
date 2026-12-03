@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { triggerExport, getJobs, getChannels, downloadFile } from '../api';
 import { Download, Share2, CheckCircle, RefreshCw, Layers, Edit3 } from 'lucide-react';
+import { useAuth } from '../useAuth';
 
 const Export = () => {
+    const { can } = useAuth();
     const [jobs, setJobs] = useState<any[]>([]);
     const [channels, setChannels] = useState<any[]>([]);
     const [selectedChannels, setSelectedChannels] = useState<number[]>([]);
@@ -226,7 +228,7 @@ const Export = () => {
                                 </label>
                             </div>
                         )}
-                        <button className="btn btn-primary" onClick={handleExport} disabled={loading || selectedChannels.length === 0}>
+                        <button className="btn btn-primary" onClick={handleExport} disabled={loading || selectedChannels.length === 0 || !can('operator')} title={can('operator') ? undefined : 'Requires the operator role'}>
                             {loading ? <RefreshCw size={18} className="spin" /> : <Share2 size={18} />}
                             Generate Dataset
                         </button>

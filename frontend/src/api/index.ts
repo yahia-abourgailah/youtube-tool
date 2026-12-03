@@ -1,49 +1,63 @@
 import axios from 'axios';
 
-const API_KEY_STORAGE = 'apiKey';
-const API_KEY_HEADER = 'X-API-Key';
 const UNAUTHORIZED = 401;
+export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
 
-const storedApiKey = () => localStorage.getItem(API_KEY_STORAGE) || '';
+export type Role = 'viewer' | 'operator' | 'admin';
+
+export interface User {
+    id: number;
+    email: string;
+    role: Role;
+    is_active: boolean;
+    created_at: string | null;
+    last_login_at: string | null;
+}
+
+export interface UserChanges {
+    role?: Role;
+    is_active?: boolean;
+    password?: string;
+}
 
 const api = axios.create({
     baseURL: '/api',
 });
 
-api.interceptors.request.use((config) => {
-    const key = storedApiKey();
-    if (key) config.headers[API_KEY_HEADER] = key;
-    return config;
-});
-
 api.interceptors.response.use(undefined, (error) => {
-    const config = error.config;
-    if (error.response?.status !== UNAUTHORIZED || !config || config.apiKeyRetried) {
-        return Promise.reject(error);
+    const isLoginAttempt = error.config?.url === '/auth/login';
+    if (error.response?.status === UNAUTHORIZED && !isLoginAttempt) {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
-    const keyChangedSinceRequest = storedApiKey() !== (config.headers?.[API_KEY_HEADER] || '');
-    if (!keyChangedSinceRequest) {
-        const entered = window.prompt('This server requires an API key:')?.trim();
-        if (!entered) return Promise.reject(error);
-        localStorage.setItem(API_KEY_STORAGE, entered);
-    }
-    config.apiKeyRetried = true;
-    return api.request(config);
+    return Promise.reject(error);
 });
 
-/** Short-lived signed URL for direct links (audio streaming, file downloads), which cannot send the API key header. */
-export const signedUrl = async (path: string): Promise<string> => {
-    const res = await api.get('/signed-url', { params: { path } });
-    return res.data.url;
+/** The server's error message for a failed request, or a generic fallback. */
+export const errorMessage = (error: unknown, fallback = 'Request failed'): string => {
+    const detail = axios.isAxiosError(error) ? error.response?.data?.detail : undefined;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail) && detail[0]?.msg) return detail.map((d: { msg: string }) => d.msg).join('; ');
+    return fallback;
 };
 
-export const downloadFile = async (path: string) => {
-    try {
-        window.location.assign(await signedUrl(path));
-    } catch {
-        alert('Could not start the download. Check the API key and try again.');
-    }
+export const chunkAudioUrl = (chunkId: string, duration: number) => `/api/chunks/${chunkId}/audio?d=${duration}`;
+
+export const downloadFile = (path: string) => {
+    window.location.assign(path);
 };
+
+export const login = (email: string, password: string) =>
+    api.post<User>('/auth/login', { email, password }).then(res => res.data);
+export const logout = () => api.post('/auth/logout');
+export const getCurrentUser = () => api.get<User>('/auth/me').then(res => res.data);
+export const changePassword = (current_password: string, new_password: string) =>
+    api.post('/auth/password', { current_password, new_password });
+
+export const getUsers = () => api.get<User[]>('/users/').then(res => res.data);
+export const createUser = (email: string, password: string, role: Role) =>
+    api.post<User>('/users/', { email, password, role }).then(res => res.data);
+export const updateUser = (id: number, changes: UserChanges) =>
+    api.patch<User>(`/users/${id}`, changes).then(res => res.data);
 
 export const getStats = () => api.get('/stats').then(res => res.data);
 

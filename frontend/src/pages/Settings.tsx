@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Save, RefreshCcw } from 'lucide-react';
 import { getSettings, updateSettings } from '../api';
+import { useAuth } from '../useAuth';
 
 const Settings = () => {
+    const { can } = useAuth();
     const [settings, setSettings] = useState({
         sample_rate: 16000,
         silence_thresh: -40,
@@ -217,7 +219,8 @@ const Settings = () => {
                         className="btn btn-primary"
                         style={{ marginTop: '1rem' }}
                         onClick={handleSave}
-                        disabled={saving}
+                        disabled={saving || !can('admin')}
+                        title={can('admin') ? undefined : 'Requires the admin role'}
                     >
                         {saving ? <RefreshCcw className="animate-spin" size={18} /> : <Save size={18} />}
                         {saving ? ' Saving...' : ' Save Settings'}

@@ -1,6 +1,9 @@
 import React, { useState, useCallback } from 'react';
 import { BrowserRouter as Router, Routes, Route, NavLink, Navigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, Video, Music, Settings, Download, BarChart2, Mic, Menu, X, Scissors, ShieldCheck } from 'lucide-react';
+import { LayoutDashboard, Users, Video, Music, Settings, Download, BarChart2, Mic, Menu, X, Scissors, ShieldCheck, UserCog, CircleUser, LogOut } from 'lucide-react';
+import { AuthProvider } from './auth';
+import { useAuth } from './useAuth';
+import Login from './pages/Login';
 import './index.css';
 
 // Lazy load pages
@@ -14,9 +17,14 @@ const SettingsPage = React.lazy(() => import('./pages/Settings'));
 const Statistics = React.lazy(() => import('./pages/Statistics'));
 const Trimming = React.lazy(() => import('./pages/Trimming'));
 const QA = React.lazy(() => import('./pages/QA'));
+const UsersPage = React.lazy(() => import('./pages/Users'));
+const Account = React.lazy(() => import('./pages/Account'));
+
+const navClass = ({ isActive }: { isActive: boolean }) => `nav-link ${isActive ? 'active' : ''}`;
 
 const Sidebar = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
   const location = useLocation();
+  const { user, can, logout } = useAuth();
 
   // Close sidebar on navigation (mobile)
   const handleNav = useCallback(() => {
@@ -66,14 +74,32 @@ const Sidebar = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
           <NavLink to="/settings" onClick={handleNav} className={({ isActive }: { isActive: boolean }) => `nav-link ${isActive ? 'active' : ''}`}>
             <Settings size={20} /> Settings
           </NavLink>
+          {can('admin') && (
+            <NavLink to="/users" onClick={handleNav} className={navClass}>
+              <UserCog size={20} /> Users
+            </NavLink>
+          )}
         </nav>
+        <div style={{ marginTop: '2rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
+          <NavLink to="/account" onClick={handleNav} className={navClass} title={user?.email}>
+            <CircleUser size={20} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email} ({user?.role})</span>
+          </NavLink>
+          <button className="nav-link" onClick={logout} style={{ width: '100%', background: 'none', border: 'none', cursor: 'pointer' }}>
+            <LogOut size={20} /> Sign out
+          </button>
+        </div>
       </aside>
     </>
   );
 };
 
-const App = () => {
+const Shell = () => {
+  const { user, loading, can } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  if (loading) return <div style={{ padding: '2rem' }}>Loading...</div>;
+  if (!user) return <Login />;
 
   return (
     <Router>
@@ -95,6 +121,8 @@ const App = () => {
               <Route path="/stats" element={<Statistics />} />
               <Route path="/qa" element={<QA />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/account" element={<Account />} />
+              {can('admin') && <Route path="/users" element={<UsersPage />} />}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </React.Suspense>
@@ -103,5 +131,11 @@ const App = () => {
     </Router>
   );
 };
+
+const App = () => (
+  <AuthProvider>
+    <Shell />
+  </AuthProvider>
+);
 
 export default App;

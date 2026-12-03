@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Upload, Play, Square, RotateCcw, Trash2 } from 'lucide-react';
 import { getChannels, createChannel, uploadChannelsFile, triggerChannelProcess, stopChannelProcess, resetChannel, deleteChannel } from '../api';
+import { useAuth } from '../useAuth';
 
 interface Channel {
     id: number;
@@ -10,6 +11,7 @@ interface Channel {
 }
 
 const Channels = () => {
+    const { can } = useAuth();
     const [channels, setChannels] = useState<any[]>([]);
     const [url, setUrl] = useState('');
     const [loading, setLoading] = useState(true);
@@ -99,7 +101,7 @@ const Channels = () => {
         <div>
             <h2 style={{ marginBottom: '2rem' }}>Channel Management</h2>
 
-            <div className="stats-grid">
+            {can('operator') && <div className="stats-grid">
                 <div className="card">
                     <h3 style={{ marginBottom: '1rem' }}>Add Single Channel</h3>
                     <form onSubmit={handleAddChannel} style={{ display: 'flex', gap: '0.5rem' }}>
@@ -121,7 +123,7 @@ const Channels = () => {
                         <input type="file" accept=".txt" hidden onChange={handleFileUpload} />
                     </label>
                 </div>
-            </div>
+            </div>}
 
             <div className="card">
                 <h3 style={{ marginBottom: '1rem' }}>Monitored Channels</h3>
@@ -148,7 +150,7 @@ const Channels = () => {
                                     </td>
                                     <td>
                                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                            {channel.status === 'processing' ? (
+                                            {!can('operator') ? null : channel.status === 'processing' ? (
                                                 <button
                                                     className="btn btn-danger"
                                                     style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', backgroundColor: 'var(--danger)' }}
@@ -167,7 +169,7 @@ const Channels = () => {
                                                 </button>
                                             )}
 
-                                            {(channel.status === 'completed' || channel.status === 'failed') && (
+                                            {can('operator') && (channel.status === 'completed' || channel.status === 'failed') && (
                                                 <button
                                                     className="btn"
                                                     style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem' }}
@@ -179,14 +181,14 @@ const Channels = () => {
 
                                             <button className="btn" style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem' }} onClick={() => { }}>View Videos</button>
 
-                                            <button
+                                            {can('admin') && <button
                                                 className="btn"
                                                 style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', color: 'var(--danger)' }}
                                                 onClick={() => handleDelete(channel.id, channel.name || channel.url)}
                                                 title="Delete channel"
                                             >
                                                 <Trash2 size={14} />
-                                            </button>
+                                            </button>}
                                         </div>
                                     </td>
                                 </tr>
