@@ -8,7 +8,7 @@ data/
 logs/
 
 # Python (Backend)
-backend/__pycache__/
+__pycache__/
 backend/.venv/
 backend/*.pyc
 *.db

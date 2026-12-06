@@ -179,9 +179,3 @@ classification. They only need `pytest` (no database or ASR service):
 pip install pytest
 pytest backend/tests -q
 ```
-
-The optional ASR smoke script is configured with environment variables:
-
-```bash
-ASR_TEST_AUDIO_DIR=/path/to/chunks python test_endpoints.py
-```
