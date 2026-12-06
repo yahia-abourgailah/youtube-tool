@@ -8,6 +8,10 @@ from . import paths
 
 logger = logging.getLogger(__name__)
 
+SOURCE_AUDIO_SUFFIXES = ("_audio.wav", "_audio.mp4", "_audio.webm", "_audio.m4a", "_audio.mp3")
+SOURCE_SUFFIXES = (*SOURCE_AUDIO_SUFFIXES, "_transcript.txt")
+DOWNLOAD_SUFFIXES = (*SOURCE_SUFFIXES, "_metadata.json")
+
 
 def remove_file(path: str) -> bool:
     if not path:
@@ -19,6 +23,10 @@ def remove_file(path: str) -> bool:
     except OSError as exc:
         logger.warning(f"Could not delete {path}: {exc}")
     return False
+
+
+def _remove_video_files(directory: str, video_id: str, suffixes: tuple[str, ...]) -> int:
+    return sum(remove_file(os.path.join(directory, f"{video_id}{suffix}")) for suffix in suffixes)
 
 
 def delete_chunk_files(chunk) -> None:
@@ -40,10 +48,7 @@ def delete_video_dir(channel_id, video_id) -> None:
         except OSError as exc:
             logger.warning(f"Could not remove {directory}: {exc}")
 
-    # Fallback for legacy layouts where files sat directly under data/.
-    legacy_dir = paths.data_path()
-    for suffix in ("_audio.wav", "_audio.mp4", "_audio.webm", "_audio.m4a", "_audio.mp3", "_transcript.txt", "_metadata.json"):
-        remove_file(os.path.join(legacy_dir, f"{video_id}{suffix}"))
+    _remove_video_files(paths.data_path(), video_id, DOWNLOAD_SUFFIXES)
 
 
 def delete_video_files(video) -> None:
@@ -74,14 +79,18 @@ def cleanup_video_sources(video) -> int:
     """
     if not video:
         return 0
-    deleted = 0
-    directory = paths.video_dir(video.channel_id, video.video_id)
-    for suffix in ("_audio.wav", "_audio.mp4", "_audio.webm", "_audio.m4a", "_audio.mp3", "_transcript.txt"):
-        if remove_file(os.path.join(directory, f"{video.video_id}{suffix}")):
-            deleted += 1
+    video_directory = paths.video_dir(video.channel_id, video.video_id)
+    return sum(
+        _remove_video_files(directory, video.video_id, SOURCE_SUFFIXES)
+        for directory in (video_directory, paths.data_path())
+    )
 
-    # Legacy location (data/ root)
-    for suffix in ("_audio.wav", "_audio.mp4", "_audio.webm", "_audio.m4a", "_audio.mp3", "_transcript.txt"):
-        if remove_file(os.path.join(paths.data_path(), f"{video.video_id}{suffix}")):
-            deleted += 1
-    return deleted
+
+def delete_source_audio(video) -> int:
+    """Remove a video's raw downloaded audio from its directory; returns the number of files deleted."""
+    return _remove_video_files(paths.video_dir(video.channel_id, video.video_id), video.video_id, SOURCE_AUDIO_SUFFIXES)
+
+
+def delete_download_files(video) -> int:
+    """Remove everything a download writes into a video's directory; returns the number of files deleted."""
+    return _remove_video_files(paths.video_dir(video.channel_id, video.video_id), video.video_id, DOWNLOAD_SUFFIXES)

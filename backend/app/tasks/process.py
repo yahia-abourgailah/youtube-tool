@@ -2,7 +2,7 @@ import os
 from celery.exceptions import SoftTimeLimitExceeded
 from ..celery_app import celery_app
 from .. import models, database
-from ..utils import audio, logging as activity_log, settings as settings_util, paths
+from ..utils import audio, logging as activity_log, settings as settings_util, paths, storage
 import logging
 
 logger = logging.getLogger(__name__)
@@ -152,17 +152,7 @@ def split_audio_task(self, video_id: int):
         
         # Automated cleanup of source files after successful processing
         try:
-            patterns = [
-                f"{video.video_id}_audio.wav",
-                f"{video.video_id}_audio.mp4",
-                f"{video.video_id}_audio.webm",
-                f"{video.video_id}_audio.m4a",
-                f"{video.video_id}_audio.mp3"
-            ]
-            for pattern in patterns:
-                file_path = os.path.join(data_dir, pattern)
-                if os.path.exists(file_path):
-                    os.remove(file_path)
+            storage.delete_source_audio(video)
             logger.info(f"Automated cleanup: Deleted source files for video {video.video_id}")
         except Exception as cleanup_err:
             logger.warning(f"Automated cleanup failed for video {video.video_id}: {cleanup_err}")
@@ -183,19 +173,7 @@ def split_audio_task(self, video_id: int):
         # Final cleanup attempt in finally to ensure it runs even if commit fails
         if 'video' in locals() and video and video.status in ["completed", "failed"]:
             try:
-                patterns = [
-                    f"{video.video_id}_audio.wav",
-                    f"{video.video_id}_audio.mp4",
-                    f"{video.video_id}_audio.webm",
-                    f"{video.video_id}_audio.m4a",
-                    f"{video.video_id}_audio.mp3"
-                ]
-                base_data_dir = paths.data_path()
-                data_dir = os.path.join(base_data_dir, "channels", str(video.channel_id), "videos", str(video.video_id))
-                for pattern in patterns:
-                    file_path = os.path.join(data_dir, pattern)
-                    if os.path.exists(file_path):
-                        os.remove(file_path)
+                storage.delete_source_audio(video)
             except Exception as cleanup_err:
                 logger.warning(f"Failed to cleanup source files for video {video_id}: {cleanup_err}")
         db.close()

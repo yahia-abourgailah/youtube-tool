@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Integer, String, Float, DateTime, ForeignKey, Enum, Text
+from sqlalchemy import Boolean, Column, Integer, String, Float, DateTime, ForeignKey, Enum, Index, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from .database import Base
@@ -23,6 +23,9 @@ class JobType(str, enum.Enum):
 
 class Channel(Base):
     __tablename__ = "channels"
+    __table_args__ = (
+        Index("idx_channels_status", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     url = Column(String(255), unique=True, index=True)
@@ -36,6 +39,10 @@ class Channel(Base):
 
 class Video(Base):
     __tablename__ = "videos"
+    __table_args__ = (
+        Index("idx_videos_status", "status"),
+        Index("idx_videos_channel_status", "channel_id", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     video_id = Column(String(255), unique=True, index=True)
@@ -55,6 +62,9 @@ class Video(Base):
 
 class AudioChunk(Base):
     __tablename__ = "audio_chunks"
+    __table_args__ = (
+        Index("idx_audio_chunks_video_created", "video_id", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     chunk_id = Column(String(255), unique=True, index=True)
@@ -74,6 +84,9 @@ class AudioChunk(Base):
 
 class Job(Base):
     __tablename__ = "jobs"
+    __table_args__ = (
+        Index("idx_jobs_status", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     job_type = Column(String(50)) # download, split, export
@@ -87,6 +100,11 @@ class Job(Base):
 
 class ActivityLog(Base):
     __tablename__ = "activity_logs"
+    __table_args__ = (
+        Index("idx_activity_logs_level", "level"),
+        Index("idx_activity_logs_video_created", "video_id", "created_at"),
+        Index("idx_activity_logs_channel_created", "channel_id", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     video_id = Column(Integer, ForeignKey("videos.id"), nullable=True)

@@ -4,6 +4,8 @@ Tests that need the full backend stack skip themselves when it is not installed.
 """
 
 import importlib
+import importlib.util
+import json
 import os
 import sys
 
@@ -712,3 +714,74 @@ def test_channel_transcription_logs_are_tagged_with_the_channel(transcribe, db, 
     messages = [log.message for log in db.query(models.ActivityLog).filter_by(channel_id=3)]
     assert any(m.startswith("Starting transcription") for m in messages)
     assert any(m.startswith("Transcription completed") for m in messages)
+
+
+def test_failed_settings_save_keeps_the_previous_file(monkeypatch, tmp_path):
+    _settings_module()
+    from app.utils import settings as settings_util
+
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
+
+    settings_util.save_settings({"max_chunk_len": 12000})
+    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+
+    with pytest.raises(TypeError):
+        settings_util.save_settings({"max_chunk_len": object()})
+
+    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+    assert [entry.name for entry in tmp_path.iterdir()] == ["settings.json"]
+
+
+def test_query_index_migration_matches_the_models():
+    pytest.importorskip("alembic")
+    pytest.importorskip("sqlalchemy")
+    from app import models
+
+    migration_path = os.path.join(BACKEND_ROOT, "migrations", "versions", "f4a5b6c7d8e9_query_indexes.py")
+    spec = importlib.util.spec_from_file_location("query_indexes_migration", migration_path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    declared = {
+        (index.name, table.name, tuple(column.name for column in index.columns))
+        for table in models.Base.metadata.tables.values()
+        for index in table.indexes
+        if index.name.startswith("idx_")
+    }
+    assert declared == {(name, table, tuple(columns)) for name, table, columns in migration.INDEXES}
+
+
+def test_source_cleanup_helpers_each_remove_only_their_own_files(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from app.utils import paths, storage
+
+    monkeypatch.setattr(paths, "data_path", lambda: str(tmp_path))
+    video = SimpleNamespace(channel_id=1, video_id="abc")
+    video_directory = tmp_path / "channels" / "1" / "videos" / "abc"
+    video_directory.mkdir(parents=True)
+    kept_chunk = video_directory / "abc_chunk_0001.wav"
+
+    def fill() -> None:
+        kept_chunk.write_text("chunk")
+        for suffix in storage.DOWNLOAD_SUFFIXES:
+            (video_directory / f"abc{suffix}").write_text("x")
+            (tmp_path / f"abc{suffix}").write_text("x")
+
+    def remaining(directory) -> set[str]:
+        return {entry.name for entry in directory.iterdir() if entry.is_file()}
+
+    fill()
+    assert storage.delete_source_audio(video) == len(storage.SOURCE_AUDIO_SUFFIXES)
+    assert remaining(video_directory) == {"abc_chunk_0001.wav", "abc_transcript.txt", "abc_metadata.json"}
+    assert len(remaining(tmp_path)) == len(storage.DOWNLOAD_SUFFIXES)
+
+    fill()
+    assert storage.delete_download_files(video) == len(storage.DOWNLOAD_SUFFIXES)
+    assert remaining(video_directory) == {"abc_chunk_0001.wav"}
+
+    fill()
+    assert storage.cleanup_video_sources(video) == 2 * len(storage.SOURCE_SUFFIXES)
+    assert remaining(video_directory) == {"abc_chunk_0001.wav", "abc_metadata.json"}
+    assert remaining(tmp_path) == {"abc_metadata.json"}
