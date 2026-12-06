@@ -8,14 +8,11 @@ from sqlalchemy.orm import Session
 from . import models, database
 from .api import auth as auth_api, channels, videos, chunks, jobs, export, logs, settings, transcribe, qa, users
 from . import auth
-from .utils import logging as activity_log
+from .utils import json_logging, logging as activity_log
 import os
 import logging
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+json_logging.configure_logging()
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Egyptian ASR Dataset Builder")

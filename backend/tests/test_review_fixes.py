@@ -785,3 +785,48 @@ def test_source_cleanup_helpers_each_remove_only_their_own_files(monkeypatch, tm
     assert storage.cleanup_video_sources(video) == 2 * len(storage.SOURCE_SUFFIXES)
     assert remaining(video_directory) == {"abc_chunk_0001.wav", "abc_metadata.json"}
     assert remaining(tmp_path) == {"abc_metadata.json"}
+
+
+def test_log_records_are_single_line_json_with_extras_and_tracebacks():
+    import logging
+
+    from app.utils import json_logging
+
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        record = logging.getLogger("app.test").makeRecord(
+            "app.test", logging.ERROR, __file__, 1, "failed %s", ("job\n7",), sys.exc_info(), extra={"video_id": 42}
+        )
+
+    line = json_logging.JsonFormatter().format(record)
+    entry = json.loads(line)
+
+    assert "\n" not in line
+    assert (entry["level"], entry["logger"], entry["message"], entry["video_id"]) == ("ERROR", "app.test", "failed job\n7", 42)
+    assert entry["timestamp"].endswith("+00:00")
+    assert "ValueError: boom" in entry["exception"]
+
+
+def test_configure_logging_takes_over_uvicorn_loggers_once(monkeypatch):
+    import logging
+
+    from app.utils import json_logging
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    access_logger = logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(access_logger, "handlers", [logging.NullHandler()])
+    monkeypatch.setattr(access_logger, "propagate", False)
+    monkeypatch.setenv("LOG_LEVEL", "warning")
+    original_level = root.level
+
+    try:
+        json_logging.configure_logging()
+        json_logging.configure_logging()
+
+        assert [type(handler.formatter) for handler in root.handlers] == [json_logging.JsonFormatter]
+        assert root.level == logging.WARNING
+        assert access_logger.handlers == [] and access_logger.propagate
+    finally:
+        root.setLevel(original_level)

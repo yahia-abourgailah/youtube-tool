@@ -1,8 +1,30 @@
-from celery import Celery
+import logging
+
+from celery import Celery, current_task
+from celery.signals import setup_logging
 import os
 from dotenv import load_dotenv
 
+from .utils import json_logging
+
 load_dotenv()
+
+
+class CurrentTaskFilter(logging.Filter):
+    """Adds the running Celery task's id and name to every record logged inside it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if current_task and current_task.request and current_task.request.id:
+            record.task_id = current_task.request.id
+            record.task_name = current_task.name
+        return True
+
+
+@setup_logging.connect
+def configure_worker_logging(**_kwargs) -> None:
+    json_logging.configure_logging()
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(CurrentTaskFilter())
 
 redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
