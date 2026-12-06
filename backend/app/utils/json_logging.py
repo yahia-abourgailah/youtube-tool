@@ -24,9 +24,9 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        entry.update(
-            (name, value) for name, value in record.__dict__.items() if name not in STANDARD_RECORD_FIELDS
-        )
+        for name, value in record.__dict__.items():
+            if name not in STANDARD_RECORD_FIELDS:
+                entry.setdefault(name, value)
         if record.exc_info:
             entry["exception"] = self.formatException(record.exc_info)
         if record.stack_info:
@@ -41,7 +41,7 @@ def configure_logging() -> None:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(JsonFormatter())
         root.addHandler(handler)
-    root.setLevel(os.getenv("LOG_LEVEL", DEFAULT_LOG_LEVEL).upper())
+    root.setLevel((os.getenv("LOG_LEVEL") or DEFAULT_LOG_LEVEL).upper())
     for name in UVICORN_LOGGER_NAMES:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers.clear()

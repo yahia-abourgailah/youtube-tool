@@ -796,7 +796,7 @@ def test_log_records_are_single_line_json_with_extras_and_tracebacks():
         raise ValueError("boom")
     except ValueError:
         record = logging.getLogger("app.test").makeRecord(
-            "app.test", logging.ERROR, __file__, 1, "failed %s", ("job\n7",), sys.exc_info(), extra={"video_id": 42}
+            "app.test", logging.ERROR, __file__, 1, "failed %s", ("job\n7",), sys.exc_info(), extra={"video_id": 42, "level": "spoofed"}
         )
 
     line = json_logging.JsonFormatter().format(record)
@@ -828,5 +828,9 @@ def test_configure_logging_takes_over_uvicorn_loggers_once(monkeypatch):
         assert [type(handler.formatter) for handler in root.handlers] == [json_logging.JsonFormatter]
         assert root.level == logging.WARNING
         assert access_logger.handlers == [] and access_logger.propagate
+
+        monkeypatch.setenv("LOG_LEVEL", "")
+        json_logging.configure_logging()
+        assert root.level == logging.INFO
     finally:
         root.setLevel(original_level)
