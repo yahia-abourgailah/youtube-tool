@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 from datasets import Dataset, DatasetDict, Audio, Features, Value
 import pandas as pd
 from typing import List, Dict, Any, Optional
@@ -6,26 +7,25 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-def create_hf_dataset(chunks_data: List[Dict[str, Any]]):
-    """Create a HuggingFace dataset object from processed chunks."""
-    try:
-        df = pd.DataFrame(chunks_data)
-        
-        features = Features({
-            "chunk_id": Value("string"),
-            "audio": Audio(sampling_rate=16000),
-            "transcript_text": Value("string"),
-            "duration": Value("float32"),
-            "original_video_id": Value("string")
-        })
-        
-        dataset = Dataset.from_pandas(df, features=features)
-        return dataset
-    except Exception as e:
-        logger.error(f"Error creating HF dataset: {e}")
-        return None
+@dataclass(frozen=True)
+class ExportRow:
+    """One exported chunk; field names are the dataset's column names and ``audio`` is the file path."""
 
-def create_hf_dataset_with_subsets(chunks_by_channel: Dict[str, List[Dict[str, Any]]]):
+    chunk_id: str
+    audio: str
+    transcript_text: str
+    duration: Optional[float]
+    original_video_id: str
+    channel_name: str
+    channel_url: Optional[str]
+    speaker: Optional[str]
+    asr_model: Optional[str]
+    asr_version: Optional[str]
+    confidence: Optional[float]
+    language: Optional[str]
+
+
+def create_hf_dataset_with_subsets(chunks_by_channel: Dict[str, List[ExportRow]]):
     """
     Create a HuggingFace DatasetDict with channel-based subsets.
     

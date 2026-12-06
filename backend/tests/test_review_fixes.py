@@ -220,7 +220,7 @@ def test_confidence_belongs_to_the_transcript_that_is_returned(transcribe, monke
     def fake_asr(segment, chunk_id, max_retries, meta_out=None):
         text, confidence = next(responses)
         if meta_out is not None:
-            meta_out["confidence"] = confidence
+            meta_out.confidence = confidence
         return text
 
     monkeypatch.setattr(transcribe, "_asr_request", fake_asr)
@@ -230,7 +230,7 @@ def test_confidence_belongs_to_the_transcript_that_is_returned(transcribe, monke
     text, meta = transcribe.transcribe_audio_file("chunk.wav", chunk_id=1)
 
     assert text == full_text
-    assert meta["confidence"] == 0.62
+    assert meta.confidence == 0.62
 
 
 def test_unsplit_piece_is_discarded_and_the_original_chunk_kept(tmp_path):
@@ -245,7 +245,10 @@ def test_unsplit_piece_is_discarded_and_the_original_chunk_kept(tmp_path):
     duplicate.write_bytes(b"audio")
 
     assert process.MIN_PIECES_FOR_RESPLIT == 2
-    process._discard_unsplit_pieces([{"file_path": str(duplicate)}], str(original))
+    piece = process.audio.SplitChunk(
+        chunk_id="abc_chunk_0_ref_chunk_0", file_path=str(duplicate), duration=1.0, start_time=0.0, end_time=1.0
+    )
+    process._discard_unsplit_pieces([piece], str(original))
 
     assert original.exists()
     assert not duplicate.exists()
@@ -637,7 +640,7 @@ def test_no_transaction_is_held_open_during_the_asr_call(transcribe, monkeypatch
 
     def asr(path, chunk_id, max_retries):
         sessions_open_during_asr.append(len(open_sessions))
-        return "نص", {}
+        return "نص", transcribe.AsrMeta()
 
     audio = tmp_path / "a.wav"
     audio.write_bytes(b"")
@@ -717,19 +720,26 @@ def test_channel_transcription_logs_are_tagged_with_the_channel(transcribe, db, 
 
 
 def test_failed_settings_save_keeps_the_previous_file(monkeypatch, tmp_path):
-    _settings_module()
+    schemas = _settings_module()
     from app.utils import settings as settings_util
 
     path = tmp_path / "settings.json"
     monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
 
-    settings_util.save_settings({"max_chunk_len": 12000})
-    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+    saved = schemas.Settings(max_chunk_len=12000)
+    settings_util.save_settings(saved)
+    assert settings_util.get_settings() == saved
 
-    with pytest.raises(TypeError):
-        settings_util.save_settings({"max_chunk_len": object()})
+    def fail_mid_write(*args, **kwargs):
+        raise OSError("disk full")
 
-    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+    monkeypatch.setattr(settings_util.json, "dump", fail_mid_write)
+    with pytest.raises(OSError):
+        settings_util.save_settings(schemas.Settings(max_chunk_len=15000))
+    monkeypatch.undo()
+    monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
+
+    assert settings_util.get_settings() == saved
     assert [entry.name for entry in tmp_path.iterdir()] == ["settings.json"]
 
 

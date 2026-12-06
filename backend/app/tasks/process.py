@@ -96,12 +96,12 @@ def split_audio_task(self, video_id: int):
         for c_data in chunks:
             valid_chunks_count += 1
             chunk = models.AudioChunk(
-                chunk_id=c_data["chunk_id"],
+                chunk_id=c_data.chunk_id,
                 video_id=video.id,
-                file_path=c_data["file_path"],
-                duration=c_data["duration"],
-                start_time=c_data["start_time"],
-                end_time=c_data["end_time"],
+                file_path=c_data.file_path,
+                duration=c_data.duration,
+                start_time=c_data.start_time,
+                end_time=c_data.end_time,
                 transcript_text=""
             )
             db.add(chunk)
@@ -161,14 +161,14 @@ def split_audio_task(self, video_id: int):
 MIN_PIECES_FOR_RESPLIT = 2
 
 
-def _discard_unsplit_pieces(pieces: list, original_path: str) -> None:
+def _discard_unsplit_pieces(pieces: list[audio.SplitChunk], original_path: str) -> None:
     """Remove the files of a re-split that produced no real split.
 
     A chunk with no pause comes back as a single piece identical to the original;
     replacing the original with it would only drop its transcript and ASR metadata.
     """
     for piece in pieces:
-        piece_path = piece["file_path"]
+        piece_path = piece.file_path
         if piece_path != original_path and os.path.exists(piece_path):
             os.remove(piece_path)
 
@@ -220,12 +220,12 @@ def reprocess_long_chunks_task(self):
             if new_sub_chunks:
                 for i, c_data in enumerate(new_sub_chunks):
                     new_chunk = models.AudioChunk(
-                        chunk_id=c_data["chunk_id"],
+                        chunk_id=c_data.chunk_id,
                         video_id=chunk.video_id,
-                        file_path=c_data["file_path"],
-                        duration=c_data["duration"],
-                        start_time=chunk.start_time + c_data["start_time"],
-                        end_time=chunk.start_time + c_data["end_time"],
+                        file_path=c_data.file_path,
+                        duration=c_data.duration,
+                        start_time=chunk.start_time + c_data.start_time,
+                        end_time=chunk.start_time + c_data.end_time,
                         transcript_text=""
                     )
                     db.add(new_chunk)

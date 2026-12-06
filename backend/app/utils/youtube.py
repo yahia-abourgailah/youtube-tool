@@ -2,6 +2,7 @@ import os
 import subprocess
 from pytubefix import YouTube, Channel, Playlist
 from pytubefix.exceptions import VideoUnavailable
+from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 import json
 import logging
@@ -10,7 +11,18 @@ FFMPEG_TIMEOUT_SECONDS = int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "3600"))
 
 logger = logging.getLogger(__name__)
 
-def get_channel_videos(channel_url: str) -> tuple[List[Dict[str, Any]], Optional[str]]:
+
+@dataclass(frozen=True)
+class ChannelVideo:
+    """A video listed by a channel or playlist; ``duration`` is in seconds."""
+
+    video_id: str
+    title: str
+    duration: Optional[int]
+    upload_date: Optional[str]
+
+
+def get_channel_videos(channel_url: str) -> tuple[List[ChannelVideo], Optional[str]]:
     """Fetch all videos from a channel or playlist URL. Returns (videos, channel_name)."""
     try:
         logger.info(f"Fetching videos for channel: {channel_url}")
@@ -29,12 +41,12 @@ def get_channel_videos(channel_url: str) -> tuple[List[Dict[str, Any]], Optional
         video_count = 0
         for video in c.videos:
             try:
-                videos.append({
-                    "video_id": video.video_id,
-                    "title": video.title,
-                    "duration": video.length,
-                    "upload_date": str(video.publish_date) if video.publish_date else None
-                })
+                videos.append(ChannelVideo(
+                    video_id=video.video_id,
+                    title=video.title,
+                    duration=video.length,
+                    upload_date=str(video.publish_date) if video.publish_date else None,
+                ))
                 video_count += 1
                 if video_count % 10 == 0:
                     logger.info(f"Found {video_count} videos so far for {channel_url}...")

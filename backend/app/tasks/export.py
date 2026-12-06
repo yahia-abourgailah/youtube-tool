@@ -90,16 +90,16 @@ def _save_splits(splits_by_channel: dict, export_path: str):
     return written, counts
 
 
-def _write_manifest(data_dir: str, chunks_by_channel: dict, split_counts: dict, split: bool,
+def _write_manifest(data_dir: str, chunks_by_channel: dict[str, list[dataset.ExportRow]], split_counts: dict, split: bool,
                     val_ratio: float, test_ratio: float, skipped_chunks: int) -> str:
     """Write a machine-readable manifest next to the parquet files."""
     channels = {}
     for name, rows in chunks_by_channel.items():
         channels[name] = {
             "chunks": len(rows),
-            "display_name": rows[0].get("channel_name") if rows else None,
-            "speaker": rows[0].get("speaker") if rows else None,
-            "channel_url": rows[0].get("channel_url") if rows else None,
+            "display_name": rows[0].channel_name if rows else None,
+            "speaker": rows[0].speaker if rows else None,
+            "channel_url": rows[0].channel_url if rows else None,
             "splits": split_counts.get(name, {"train": len(rows)}),
         }
 
@@ -190,20 +190,20 @@ def export_dataset_task(
                 if not chunk.file_path or not os.path.exists(audio_path):
                     skipped_chunks += 1
                     continue
-                chunks_data.append({
-                    "chunk_id": chunk.chunk_id,
-                    "audio": audio_path,
-                    "transcript_text": chunk.transcript_text,
-                    "duration": chunk.duration,
-                    "original_video_id": chunk.video.video_id,
-                    "channel_name": channel_name,
-                    "channel_url": channel.url,
-                    "speaker": channel.speaker,
-                    "asr_model": chunk.asr_model,
-                    "asr_version": chunk.asr_version,
-                    "confidence": chunk.confidence,
-                    "language": chunk.language,
-                })
+                chunks_data.append(dataset.ExportRow(
+                    chunk_id=chunk.chunk_id,
+                    audio=audio_path,
+                    transcript_text=chunk.transcript_text,
+                    duration=chunk.duration,
+                    original_video_id=chunk.video.video_id,
+                    channel_name=channel_name,
+                    channel_url=channel.url,
+                    speaker=channel.speaker,
+                    asr_model=chunk.asr_model,
+                    asr_version=chunk.asr_version,
+                    confidence=chunk.confidence,
+                    language=chunk.language,
+                ))
 
             if not chunks_data:
                 continue

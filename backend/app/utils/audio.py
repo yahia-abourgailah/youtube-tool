@@ -1,11 +1,24 @@
 import os
 from pydub import AudioSegment, silence
-from typing import List, Dict, Any
+from dataclasses import dataclass
+from typing import List
 import logging
 import time
 
 logger = logging.getLogger(__name__)
 logger.info("audio.py module loaded")
+
+
+@dataclass(frozen=True)
+class SplitChunk:
+    """One chunk file written by ``split_audio_on_vad``; times are seconds from the start of the source audio."""
+
+    chunk_id: str
+    file_path: str
+    duration: float
+    start_time: float
+    end_time: float
+
 
 def load_audio_as_tensor(audio_path: str, sampling_rate: int = 16000):
     """
@@ -73,7 +86,7 @@ def split_audio_on_vad(
     sample_rate: int,
     vad_threshold: float,
     min_speech_duration_ms: int,
-) -> List[Dict[str, Any]]:
+) -> List[SplitChunk]:
     """Split audio into chunks based on VAD speech detection."""
     pid = os.getpid()
     try:
@@ -184,13 +197,13 @@ def split_audio_on_vad(
             
             chunk_audio.export(file_path, format="wav")
             
-            processed_chunks.append({
-                "chunk_id": chunk_id,
-                "file_path": file_path,
-                "duration": len(chunk_audio) / 1000.0,
-                "start_time": start_pad / 1000.0,
-                "end_time": end_pad / 1000.0
-            })
+            processed_chunks.append(SplitChunk(
+                chunk_id=chunk_id,
+                file_path=file_path,
+                duration=len(chunk_audio) / 1000.0,
+                start_time=start_pad / 1000.0,
+                end_time=end_pad / 1000.0,
+            ))
 
         for i, group in enumerate(groups):
             prev_end = groups[i - 1][-1][1] if i > 0 else None

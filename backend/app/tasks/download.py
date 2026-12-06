@@ -52,16 +52,16 @@ def process_channel_task(self, channel_id: int):
         new_videos_count = 0
         duplicate_count = 0
         for v_data in videos:
-            existing_video = db.query(models.Video).filter(models.Video.video_id == v_data["video_id"]).first()
+            existing_video = db.query(models.Video).filter(models.Video.video_id == v_data.video_id).first()
             if existing_video:
                 duplicate_count += 1
                 continue
             video = models.Video(
-                video_id=v_data["video_id"],
+                video_id=v_data.video_id,
                 channel_id=channel.id,
-                title=v_data["title"],
-                duration=v_data["duration"],
-                upload_date=v_data["upload_date"],
+                title=v_data.title,
+                duration=v_data.duration,
+                upload_date=v_data.upload_date,
                 status="pending"
             )
             db.add(video)
