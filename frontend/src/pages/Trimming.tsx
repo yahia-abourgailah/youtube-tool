@@ -1,10 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
-import { getChunks, chunkAudioUrl } from '../api';
+import { getChunks, chunkAudioUrl, type AudioChunk, type ChunkQuery } from '../api';
 import { Play, Pause, Search, Scissors, ChevronLeft, ChevronRight } from 'lucide-react';
 import WaveformTrimmer from '../components/WaveformTrimmer';
 
 const Trimming = () => {
-    const [chunks, setChunks] = useState<any[]>([]);
+    const [chunks, setChunks] = useState<AudioChunk[]>([]);
     const [loading, setLoading] = useState(true);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
@@ -39,7 +39,7 @@ const Trimming = () => {
 
     const loadChunks = () => {
         setLoading(true);
-        const params: any = { page, size: pageSize };
+        const params: ChunkQuery = { page, size: pageSize };
         if (debouncedSearch) params.search = debouncedSearch;
         getChunks(params).then(data => {
             setChunks(data.items);

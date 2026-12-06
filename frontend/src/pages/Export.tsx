@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { triggerExport, getJobs, getChannels, downloadFile } from '../api';
+import { triggerExport, getJobs, getChannels, downloadFile, errorDetail, type Channel, type Job } from '../api';
 import { Download, Share2, CheckCircle, RefreshCw, Layers, Edit3 } from 'lucide-react';
 import { useAuth } from '../useAuth';
 
 const Export = () => {
     const { can } = useAuth();
-    const [jobs, setJobs] = useState<any[]>([]);
-    const [channels, setChannels] = useState<any[]>([]);
+    const [jobs, setJobs] = useState<Job[]>([]);
+    const [channels, setChannels] = useState<Channel[]>([]);
     const [selectedChannels, setSelectedChannels] = useState<number[]>([]);
     const [customNames, setCustomNames] = useState<{ [key: number]: string }>({});
     const [repoId, setRepoId] = useState('');
@@ -26,14 +26,14 @@ const Export = () => {
 
     const loadJobs = () => {
         getJobs().then(data => {
-            setJobs(data.filter((j: any) => j.job_type === 'export'));
+            setJobs(data.filter((j) => j.job_type === 'export'));
         });
     };
 
     const loadChannels = () => {
         getChannels().then(data => {
             setChannels(data);
-            setSelectedChannels(data.map((c: any) => c.id));
+            setSelectedChannels(data.map((c) => c.id));
         });
     };
 
@@ -87,9 +87,9 @@ const Export = () => {
             });
             loadJobs();
             alert("Export job started!");
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert("Failed to start export: " + (err.response?.data?.detail || err.message));
+            alert("Failed to start export: " + errorDetail(err));
         } finally {
             setLoading(false);
         }

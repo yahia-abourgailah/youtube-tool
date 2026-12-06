@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Save, RefreshCcw } from 'lucide-react';
-import { getSettings, updateSettings } from '../api';
+import { getSettings, updateSettings, errorDetail } from '../api';
 import { useAuth } from '../useAuth';
 
 const Settings = () => {
@@ -49,9 +49,9 @@ const Settings = () => {
             };
             await updateSettings(backendData);
             alert('Settings saved successfully!');
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to save settings: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to save settings: ${errorDetail(err)}`);
         } finally {
             setSaving(false);
         }

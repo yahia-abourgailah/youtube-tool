@@ -1,18 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Upload, Play, Square, RotateCcw, Trash2 } from 'lucide-react';
-import { getChannels, createChannel, uploadChannelsFile, triggerChannelProcess, stopChannelProcess, resetChannel, deleteChannel } from '../api';
+import { getChannels, createChannel, uploadChannelsFile, triggerChannelProcess, stopChannelProcess, resetChannel, deleteChannel, errorDetail, type Channel } from '../api';
 import { useAuth } from '../useAuth';
-
-interface Channel {
-    id: number;
-    url: string;
-    name?: string;
-    status: string;
-}
 
 const Channels = () => {
     const { can } = useAuth();
-    const [channels, setChannels] = useState<any[]>([]);
+    const [channels, setChannels] = useState<Channel[]>([]);
     const [url, setUrl] = useState('');
     const [loading, setLoading] = useState(true);
 
@@ -37,9 +30,9 @@ const Channels = () => {
             await createChannel(targetUrl);
             setUrl('');
             loadChannels();
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to add channel: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to add channel: ${errorDetail(err)}`);
         }
     };
 
@@ -48,9 +41,9 @@ const Channels = () => {
             try {
                 await uploadChannelsFile(e.target.files[0]);
                 loadChannels();
-            } catch (err: any) {
+            } catch (err) {
                 console.error(err);
-                alert(`Failed to upload file: ${err.response?.data?.detail || err.message}`);
+                alert(`Failed to upload file: ${errorDetail(err)}`);
             }
         }
     };
@@ -58,9 +51,9 @@ const Channels = () => {
         try {
             await stopChannelProcess(id);
             loadChannels();
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to stop process: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to stop process: ${errorDetail(err)}`);
         }
     };
 
@@ -70,9 +63,9 @@ const Channels = () => {
                 await resetChannel(id);
                 loadChannels();
             }
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to reset channel: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to reset channel: ${errorDetail(err)}`);
         }
     };
 
@@ -80,9 +73,9 @@ const Channels = () => {
         try {
             await triggerChannelProcess(id);
             loadChannels();
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to trigger process: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to trigger process: ${errorDetail(err)}`);
         }
     };
 
@@ -91,8 +84,8 @@ const Channels = () => {
         try {
             await deleteChannel(id);
             loadChannels();
-        } catch (err: any) {
-            alert(`Failed to delete channel: ${err.response?.data?.detail || err.message}`);
+        } catch (err) {
+            alert(`Failed to delete channel: ${errorDetail(err)}`);
         }
     };
 

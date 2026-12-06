@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { getChunks, getChunkCounts, reprocessChunks, updateChunkTranscript, deleteChunk, chunkAudioUrl } from '../api';
+import { getChunks, getChunkCounts, reprocessChunks, updateChunkTranscript, deleteChunk, chunkAudioUrl, errorDetail, type AudioChunk, type ChunkQuery } from '../api';
 import { Play, Pause, Search, RefreshCw, Scissors, Pencil, Save, X, Trash2 } from 'lucide-react';
 import { useAuth } from '../useAuth';
 
@@ -13,7 +13,7 @@ const FILTER_TABS: { key: TranscriptFilter; label: string }[] = [
 
 const Chunks = () => {
     const { can } = useAuth();
-    const [chunks, setChunks] = useState<any[]>([]);
+    const [chunks, setChunks] = useState<AudioChunk[]>([]);
     const [loading, setLoading] = useState(true);
     const [playingId, setPlayingId] = useState<string | null>(null);
     const [pausedId, setPausedId] = useState<string | null>(null);
@@ -69,7 +69,7 @@ const Chunks = () => {
 
     const loadChunks = () => {
         setLoading(true);
-        const params: any = { page, size: pageSize };
+        const params: ChunkQuery = { page, size: pageSize };
         if (debouncedSearch) params.search = debouncedSearch;
         if (filter !== 'all') params.transcribed = filter === 'transcribed';
         getChunkCounts().then(setCounts).catch(() => {});
@@ -86,8 +86,8 @@ const Chunks = () => {
         try {
             await reprocessChunks();
             alert('Maintenance task started! You can track progress in the Dashboard.');
-        } catch (err: any) {
-            alert('Failed to start refinement: ' + err.message);
+        } catch (err) {
+            alert('Failed to start refinement: ' + errorDetail(err));
         } finally {
             setRefining(false);
         }
@@ -191,8 +191,8 @@ const Chunks = () => {
             setChunks(prev => prev.filter(c => c.chunk_id !== chunkId));
             setTotalItems(prev => prev - 1);
             getChunkCounts().then(setCounts).catch(() => {});
-        } catch (err: any) {
-            alert('Failed to delete chunk: ' + err.message);
+        } catch (err) {
+            alert('Failed to delete chunk: ' + errorDetail(err));
         }
     };
 
@@ -205,8 +205,8 @@ const Chunks = () => {
             getChunkCounts().then(setCounts).catch(() => {});
             setEditingId(null);
             setEditText('');
-        } catch (err: any) {
-            alert('Failed to save: ' + err.message);
+        } catch (err) {
+            alert('Failed to save: ' + errorDetail(err));
         } finally {
             setSaving(false);
         }

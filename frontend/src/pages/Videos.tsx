@@ -1,35 +1,21 @@
 import { useEffect, useState } from 'react';
-import { getVideos, retryVideo, stopVideoTask, resetVideo, retryAllVideos, retryFailedVideos, cleanupStorage, getVideoLogs, refineVideoVad, getSettings, deleteVideo } from '../api';
+import { getVideos, retryVideo, stopVideoTask, resetVideo, retryAllVideos, retryFailedVideos, cleanupStorage, getVideoLogs, refineVideoVad, getSettings, deleteVideo, errorDetail, type ActivityLog, type Video } from '../api';
 import { RefreshCw, AlertCircle, CheckCircle, Clock, Square, RotateCcw, Play, Trash2, Filter, X, Mic } from 'lucide-react';
 import { useAuth } from '../useAuth';
 
-interface Video {
-    id: number;
-    video_id: string;
-    title: string;
-    status: string;
-    duration: number;
-    retry_count: number;
-    channel?: {
-        id: number;
-        name: string;
-        url: string;
-    };
-}
-
 const Videos = () => {
     const { can } = useAuth();
-    const [videos, setVideos] = useState<any[]>([]);
+    const [videos, setVideos] = useState<Video[]>([]);
     const [loading, setLoading] = useState(true);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [totalItems, setTotalItems] = useState(0);
     const [sortBy, setSortBy] = useState('created_at');
-    const [sortOrder, setSortOrder] = useState('desc');
+    const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
     const [filterStatus, setFilterStatus] = useState<string>('');
     const [showLogs, setShowLogs] = useState(false);
-    const [selectedVideo, setSelectedVideo] = useState<any>(null);
-    const [logs, setLogs] = useState<any[]>([]);
+    const [selectedVideo, setSelectedVideo] = useState<Video | null>(null);
+    const [logs, setLogs] = useState<ActivityLog[]>([]);
     const [search, setSearch] = useState('');
     const [autoRetry, setAutoRetry] = useState(false);
     const pageSize = 20;
@@ -83,8 +69,8 @@ const Videos = () => {
         try {
             await retryVideo(id);
             loadVideos();
-        } catch (err: any) {
-            alert(`Failed to retry video: ${err.response?.data?.detail || err.message}`);
+        } catch (err) {
+            alert(`Failed to retry video: ${errorDetail(err)}`);
         }
     };
 
@@ -93,8 +79,8 @@ const Videos = () => {
         try {
             await deleteVideo(id);
             loadVideos();
-        } catch (err: any) {
-            alert(`Failed to delete video: ${err.response?.data?.detail || err.message}`);
+        } catch (err) {
+            alert(`Failed to delete video: ${errorDetail(err)}`);
         }
     };
 
@@ -102,9 +88,9 @@ const Videos = () => {
         try {
             await stopVideoTask(id);
             loadVideos();
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to stop video task: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to stop video task: ${errorDetail(err)}`);
         }
     };
 
@@ -117,9 +103,9 @@ const Videos = () => {
                 await resetVideo(id, completed);
                 loadVideos();
             }
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to reset video: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to reset video: ${errorDetail(err)}`);
         }
     };
 
@@ -138,9 +124,9 @@ const Videos = () => {
             try {
                 await retryFailedVideos();
                 loadVideos();
-            } catch (err: any) {
+            } catch (err) {
                 console.error(err);
-                alert(`Failed to retry subset: ${err.response?.data?.detail || err.message}`);
+                alert(`Failed to retry subset: ${errorDetail(err)}`);
             }
         }
     };
@@ -151,9 +137,9 @@ const Videos = () => {
                 const result = await cleanupStorage();
                 alert(result.message);
                 loadVideos();
-            } catch (err: any) {
+            } catch (err) {
                 console.error(err);
-                alert(`Failed to cleanup storage: ${err.response?.data?.detail || err.message}`);
+                alert(`Failed to cleanup storage: ${errorDetail(err)}`);
             }
         }
     };
@@ -163,9 +149,9 @@ const Videos = () => {
             try {
                 await retryAllVideos();
                 loadVideos();
-            } catch (err: any) {
+            } catch (err) {
                 console.error(err);
-                alert(`Failed to rerun all: ${err.response?.data?.detail || err.message}`);
+                alert(`Failed to rerun all: ${errorDetail(err)}`);
             }
         }
     };
@@ -188,9 +174,9 @@ const Videos = () => {
                 await refineVideoVad(id);
                 loadVideos();
                 alert('VAD refinement task started. Check logs for progress.');
-            } catch (err: any) {
+            } catch (err) {
                 console.error(err);
-                alert(`Failed to start VAD refinement: ${err.response?.data?.detail || err.message}`);
+                alert(`Failed to start VAD refinement: ${errorDetail(err)}`);
             }
         }
     };
@@ -347,7 +333,7 @@ const Videos = () => {
                                                 <AlertCircle size={16} />
                                             </button>
 
-                                            {can('admin') && <button className="btn" style={{ padding: '0.3rem', color: 'var(--danger)' }} title="Delete video" onClick={() => handleDelete(video.id, video.title)}>
+                                            {can('admin') && <button className="btn" style={{ padding: '0.3rem', color: 'var(--danger)' }} title="Delete video" onClick={() => handleDelete(video.id, video.title ?? video.video_id)}>
                                                 <Trash2 size={16} />
                                             </button>}
                                         </div>
@@ -435,7 +421,7 @@ const Videos = () => {
                             {logs.length === 0 ? (
                                 <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '2rem' }}>No detailed logs found for this video.</p>
                             ) : (
-                                logs.map((log: any) => (
+                                logs.map((log) => (
                                     <div key={log.id} style={{
                                         padding: '1rem',
                                         background: 'var(--bg-accent)',
