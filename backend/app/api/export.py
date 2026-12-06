@@ -50,13 +50,12 @@ def download_export():
     if not parquet_files:
         raise HTTPException(
             status_code=404,
-            detail="No exported parquet file found. Run an export first via POST /api/export/"
+            detail="No exported parquet file found. Run an export first via POST /api/v1/export/"
         )
 
     if len(parquet_files) == 1 and not os.path.exists(manifest_path):
         return FileResponse(parquet_files[0], filename=os.path.basename(parquet_files[0]))
 
-    # A split export produces several parquet files; bundle them with the manifest.
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
     tmp.close()
     try:

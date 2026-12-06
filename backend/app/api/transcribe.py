@@ -21,7 +21,6 @@ def trigger_transcription(
 
     task_ids = []
 
-    # Handle video-based transcription
     if request.video_ids:
         videos = db.query(models.Video).filter(models.Video.id.in_(request.video_ids)).all()
         if len(videos) != len(request.video_ids):
@@ -48,7 +47,6 @@ def trigger_transcription(
             "task_ids": task_ids,
         }
 
-    # Handle channel-based transcription
     channels = db.query(models.Channel).filter(models.Channel.id.in_(request.channel_ids)).all()
     if len(channels) != len(request.channel_ids):
         found_ids = [c.id for c in channels]

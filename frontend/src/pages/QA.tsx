@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
-import { getQaReport, pruneLogs } from '../api';
+import { getQaReport, pruneLogs, errorDetail, type QaReport } from '../api';
 import { useAuth } from '../useAuth';
 
 const QA = () => {
     const { can } = useAuth();
-    const [report, setReport] = useState<any>(null);
+    const [report, setReport] = useState<QaReport | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pruning, setPruning] = useState(false);
@@ -16,8 +16,8 @@ const QA = () => {
         try {
             const data = await getQaReport();
             setReport(data);
-        } catch (err: any) {
-            setError(err.response?.data?.detail || err.message);
+        } catch (err) {
+            setError(errorDetail(err));
         } finally {
             setLoading(false);
         }
@@ -33,8 +33,8 @@ const QA = () => {
         try {
             await pruneLogs(90);
             alert('Log pruning started.');
-        } catch (err: any) {
-            alert(`Failed to prune logs: ${err.response?.data?.detail || err.message}`);
+        } catch (err) {
+            alert(`Failed to prune logs: ${errorDetail(err)}`);
         } finally {
             setPruning(false);
         }
@@ -113,7 +113,7 @@ const QA = () => {
                                 </div>
                                 {(issues[code] || []).length > 0 && (
                                     <ul style={{ margin: '0.5rem 0 0 1.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                                        {issues[code].slice(0, 3).map((sample: any, index: number) => (
+                                        {issues[code].slice(0, 3).map((sample, index) => (
                                             <li key={`${code}-${index}`}>
                                                 <code>{sample.chunk_id}</code>
                                                 {sample.duration ? ` · ${sample.duration.toFixed(1)}s` : ''}
@@ -132,7 +132,7 @@ const QA = () => {
                 <div className="card" style={{ marginTop: '1.5rem' }}>
                     <h3 style={{ marginBottom: '1rem' }}>Most repeated transcripts</h3>
                     <ul style={{ marginLeft: '1.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                        {duplicates.slice(0, 10).map((item: any, index: number) => (
+                        {duplicates.slice(0, 10).map((item, index) => (
                             <li key={index}>
                                 ×{item.count} · {item.transcript}
                             </li>

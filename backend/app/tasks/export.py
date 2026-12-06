@@ -90,16 +90,16 @@ def _save_splits(splits_by_channel: dict, export_path: str):
     return written, counts
 
 
-def _write_manifest(data_dir: str, chunks_by_channel: dict, split_counts: dict, split: bool,
+def _write_manifest(data_dir: str, chunks_by_channel: dict[str, list[dataset.ExportRow]], split_counts: dict, split: bool,
                     val_ratio: float, test_ratio: float, skipped_chunks: int) -> str:
     """Write a machine-readable manifest next to the parquet files."""
     channels = {}
     for name, rows in chunks_by_channel.items():
         channels[name] = {
             "chunks": len(rows),
-            "display_name": rows[0].get("channel_name") if rows else None,
-            "speaker": rows[0].get("speaker") if rows else None,
-            "channel_url": rows[0].get("channel_url") if rows else None,
+            "display_name": rows[0].channel_name if rows else None,
+            "speaker": rows[0].speaker if rows else None,
+            "channel_url": rows[0].channel_url if rows else None,
             "splits": split_counts.get(name, {"train": len(rows)}),
         }
 
@@ -147,7 +147,6 @@ def export_dataset_task(
         job.status = "processing"
         db.commit()
 
-        # Get channels
         query = db.query(models.Channel)
         if channel_ids:
             query = query.filter(models.Channel.id.in_(channel_ids))
@@ -162,7 +161,6 @@ def export_dataset_task(
         skipped_chunks = 0
 
         for channel in channels:
-            # Only export chunks that actually have a transcript and an audio file
             chunks = db.query(models.AudioChunk).join(
                 models.Video
             ).filter(
@@ -175,16 +173,12 @@ def export_dataset_task(
                 logger.warning(f"No transcribed chunks found for channel: {channel.name or channel.url}")
                 continue
 
-            # Determine folder name for channel subset
             channel_name = channel.name or f"channel_{channel.id}"
 
-            # Override with custom name if provided
             if channel_names and str(channel.id) in channel_names:
                 custom_name = channel_names[str(channel.id)].strip()
                 if custom_name:
                     import re
-                    # Sanitize folder name: remove special chars, replace spaces with underscores
-                    # Allow alphanumeric, underscore, hyphen
                     custom_name = re.sub(r'[^a-zA-Z0-9_\-]', '', custom_name.replace(' ', '_'))
                     if custom_name:
                         channel_name = custom_name
@@ -196,28 +190,24 @@ def export_dataset_task(
                 if not chunk.file_path or not os.path.exists(audio_path):
                     skipped_chunks += 1
                     continue
-                chunks_data.append({
-                    "chunk_id": chunk.chunk_id,
-                    "audio": audio_path,
-                    "transcript_text": chunk.transcript_text,
-                    "duration": chunk.duration,
-                    "original_video_id": chunk.video.video_id,
-                    "channel_name": channel_name,
-                    "channel_url": channel.url,
-                    "speaker": channel.speaker,
-                    "asr_model": chunk.asr_model,
-                    "asr_version": chunk.asr_version,
-                    "confidence": chunk.confidence,
-                    "language": chunk.language,
-                })
+                chunks_data.append(dataset.ExportRow(
+                    chunk_id=chunk.chunk_id,
+                    audio=audio_path,
+                    transcript_text=chunk.transcript_text,
+                    duration=chunk.duration,
+                    original_video_id=chunk.video.video_id,
+                    channel_name=channel_name,
+                    channel_url=channel.url,
+                    speaker=channel.speaker,
+                    asr_model=chunk.asr_model,
+                    asr_version=chunk.asr_version,
+                    confidence=chunk.confidence,
+                    language=chunk.language,
+                ))
 
             if not chunks_data:
                 continue
 
-            # Key subsets by the same sanitized name the DatasetDict uses, so the
-            # manifest's split counts line up with the saved files. Non-Latin
-            # names (e.g. Arabic) sanitize to "unknown", so make the key unique
-            # instead of silently overwriting an earlier channel.
             base_name = dataset.sanitize_config_name(channel_name)
             config_name = base_name
             suffix = 2
@@ -238,19 +228,14 @@ def export_dataset_task(
             level="info"
         )
 
-        # Create dataset with channel-based subsets
         hf_dataset = dataset.create_hf_dataset_with_subsets(chunks_by_channel)
         if not hf_dataset:
             raise Exception("Failed to create dataset object")
 
-        # Save locally first. This must not depend on a Hub token or a successful push.
         data_dir = paths.data_path()
         os.makedirs(data_dir, exist_ok=True)
         export_path = os.path.join(data_dir, "hf_dataset")
 
-        # Remove files from a previous export so a split export does not silently
-        # ship stale non-split parquet files (and vice versa), and so removed
-        # channels do not linger in the Arrow directory.
         for stale in glob.glob(os.path.join(data_dir, "hf_dataset*.parquet")):
             try:
                 os.remove(stale)
@@ -279,7 +264,6 @@ def export_dataset_task(
         )
         activity_log.log_activity(db, f"Dataset manifest written to {manifest_path}", level="info")
 
-        # Push to the Hub only when both a repo and a token are provided
         if repo_id and hf_token:
             activity_log.log_activity(db, f"Pushing dataset to Hub: {repo_id}...", level="info")
             if splits_by_channel:
@@ -315,7 +299,6 @@ def export_dataset_task(
             job.status = "failed"
             db.commit()
 
-            # Send Slack notification on failure
             slack.notify_slack(
                 f"🚨 *Dataset Export Failed*\n"
                 f"Error: {str(e)}"

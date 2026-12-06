@@ -89,8 +89,8 @@ class Job(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    job_type = Column(String(50)) # download, split, export
-    entity_id = Column(String(255)) # video_id or export_id
+    job_type = Column(String(50))
+    entity_id = Column(String(255))
     celery_task_id = Column(String(255), nullable=True)
     status = Column(String(50), default=Status.PENDING)
     progress = Column(Float, default=0)
@@ -111,7 +111,7 @@ class ActivityLog(Base):
     channel_id = Column(Integer, ForeignKey("channels.id"), nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     message = Column(Text)
-    level = Column(String(50), default="info") # info, warning, error
+    level = Column(String(50), default="info")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     video = relationship("Video")

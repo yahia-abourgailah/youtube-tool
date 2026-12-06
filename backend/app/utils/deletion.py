@@ -32,7 +32,6 @@ def delete_video(db: Session, video: models.Video) -> None:
     for chunk in chunks:
         storage.delete_chunk_files(chunk)
 
-    # Keep the audit trail but detach it so the FK does not block deletion.
     db.query(models.ActivityLog).filter(models.ActivityLog.video_id == video_pk).update(
         {models.ActivityLog.video_id: None}, synchronize_session=False
     )

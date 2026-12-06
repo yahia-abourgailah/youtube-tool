@@ -3,7 +3,6 @@ import os
 import json
 import logging
 import tempfile
-from typing import Dict, Any
 
 from ..schemas import Settings
 from . import paths
@@ -27,14 +26,14 @@ def get_settings() -> Settings:
         logger.error(f"Could not read {SETTINGS_PATH}, using defaults: {exc}")
         return Settings()
 
-def save_settings(settings: Dict[str, Any]) -> None:
+def save_settings(settings: Settings) -> None:
     """Replace the settings file atomically, so a crash mid-write leaves the previous file intact."""
     directory = os.path.dirname(SETTINGS_PATH)
     os.makedirs(directory, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(dir=directory, prefix="settings.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            json.dump(settings, f, indent=4)
+            json.dump(settings.model_dump(), f, indent=4)
             f.flush()
             os.fsync(f.fileno())
         os.chmod(temp_path, SETTINGS_FILE_MODE)

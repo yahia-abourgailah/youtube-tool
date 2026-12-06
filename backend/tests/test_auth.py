@@ -18,7 +18,7 @@ VIEWER_EMAIL = "viewer@example.com"
 VIEWER_PASSWORD = "viewer-password-1"
 OPERATOR_EMAIL = "operator@example.com"
 OPERATOR_PASSWORD = "operator-password-1"
-PUBLIC_ROUTES = {"/", "/health", "/api/auth/login", "/api/auth/logout"}
+PUBLIC_ROUTES = {"/", "/health", "/api/v1/auth/login", "/api/v1/auth/logout"}
 
 
 class FakeRedis:
@@ -126,7 +126,7 @@ def stack(monkeypatch):
 def _login(stack, email, password):
     app, _, _, TestClient = stack
     client = TestClient(app)
-    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     return client, response
 
 
@@ -146,11 +146,11 @@ def test_login_sets_a_strict_http_only_cookie_and_logout_ends_the_session(stack)
     assert "httponly" in cookie and "samesite=strict" in cookie
     token = client.cookies.get("session")
     assert token and not any(token in key for key in stack[2].values)
-    assert client.get("/api/auth/me").json()["email"] == ADMIN_EMAIL
+    assert client.get("/api/v1/auth/me").json()["email"] == ADMIN_EMAIL
 
-    assert client.post("/api/auth/logout").status_code == 204
+    assert client.post("/api/v1/auth/logout").status_code == 204
     client.cookies.set("session", token)
-    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/v1/auth/me").status_code == 401
 
 
 def test_bad_credentials_are_indistinguishable_and_throttled(stack):
@@ -181,30 +181,30 @@ def test_the_attempt_counter_is_taken_before_the_password_is_checked(stack, monk
 def test_requests_without_a_valid_session_are_rejected(stack):
     app, _, _, TestClient = stack
     client = TestClient(app)
-    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/v1/auth/me").status_code == 401
     client.cookies.set("session", "forged")
-    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/v1/auth/me").status_code == 401
 
 
 def test_only_admins_manage_users(stack):
     viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
 
-    assert viewer.get("/api/users/").status_code == 403
-    assert viewer.post("/api/users/", json={"email": "x@example.com", "password": "long-enough-1"}).status_code == 403
-    assert [u["email"] for u in admin.get("/api/users/").json()] == [ADMIN_EMAIL, OPERATOR_EMAIL, VIEWER_EMAIL]
+    assert viewer.get("/api/v1/users/").status_code == 403
+    assert viewer.post("/api/v1/users/", json={"email": "x@example.com", "password": "long-enough-1"}).status_code == 403
+    assert [u["email"] for u in admin.get("/api/v1/users/").json()] == [ADMIN_EMAIL, OPERATOR_EMAIL, VIEWER_EMAIL]
 
 
 def test_admin_creates_users_with_validated_input(stack):
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
 
-    created = admin.post("/api/users/", json={"email": " New@Example.com", "password": "long-enough-1", "role": "operator"})
+    created = admin.post("/api/v1/users/", json={"email": " New@Example.com", "password": "long-enough-1", "role": "operator"})
     assert created.status_code == 201
     assert (created.json()["email"], created.json()["role"]) == ("new@example.com", "operator")
-    assert admin.post("/api/users/", json={"email": "new@example.com", "password": "long-enough-1"}).status_code == 409
-    assert admin.post("/api/users/", json={"email": "not-an-email", "password": "long-enough-1"}).status_code == 422
-    assert admin.post("/api/users/", json={"email": "a@example.com", "password": "short"}).status_code == 422
-    assert admin.post("/api/users/", json={"email": "a@example.com", "password": "long-enough-1", "role": "owner"}).status_code == 422
+    assert admin.post("/api/v1/users/", json={"email": "new@example.com", "password": "long-enough-1"}).status_code == 409
+    assert admin.post("/api/v1/users/", json={"email": "not-an-email", "password": "long-enough-1"}).status_code == 422
+    assert admin.post("/api/v1/users/", json={"email": "a@example.com", "password": "short"}).status_code == 422
+    assert admin.post("/api/v1/users/", json={"email": "a@example.com", "password": "long-enough-1", "role": "owner"}).status_code == 422
 
     _, login = _login(stack, "new@example.com", "long-enough-1")
     assert login.status_code == 200
@@ -215,13 +215,13 @@ def test_the_last_active_admin_cannot_be_demoted_or_deactivated(stack):
     admin_id = _user_id(stack, ADMIN_EMAIL)
     viewer_id = _user_id(stack, VIEWER_EMAIL)
 
-    assert admin.patch(f"/api/users/{admin_id}", json={"role": "viewer"}).status_code == 409
-    assert admin.patch(f"/api/users/{admin_id}", json={"is_active": False}).status_code == 409
+    assert admin.patch(f"/api/v1/users/{admin_id}", json={"role": "viewer"}).status_code == 409
+    assert admin.patch(f"/api/v1/users/{admin_id}", json={"is_active": False}).status_code == 409
 
-    assert admin.patch(f"/api/users/{viewer_id}", json={"role": "admin"}).status_code == 200
-    assert admin.patch(f"/api/users/{admin_id}", json={"role": "operator"}).json()["role"] == "operator"
-    assert admin.get("/api/users/").status_code == 403
-    assert admin.patch("/api/users/999999", json={"role": "viewer"}).status_code == 403
+    assert admin.patch(f"/api/v1/users/{viewer_id}", json={"role": "admin"}).status_code == 200
+    assert admin.patch(f"/api/v1/users/{admin_id}", json={"role": "operator"}).json()["role"] == "operator"
+    assert admin.get("/api/v1/users/").status_code == 403
+    assert admin.patch("/api/v1/users/999999", json={"role": "viewer"}).status_code == 403
 
 
 def test_deactivating_or_resetting_a_user_ends_their_sessions(stack):
@@ -229,28 +229,28 @@ def test_deactivating_or_resetting_a_user_ends_their_sessions(stack):
     viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
     viewer_id = _user_id(stack, VIEWER_EMAIL)
 
-    assert admin.patch(f"/api/users/{viewer_id}", json={"password": "reset-password-1"}).status_code == 200
-    assert viewer.get("/api/auth/me").status_code == 401
+    assert admin.patch(f"/api/v1/users/{viewer_id}", json={"password": "reset-password-1"}).status_code == 200
+    assert viewer.get("/api/v1/auth/me").status_code == 401
 
     viewer, _ = _login(stack, VIEWER_EMAIL, "reset-password-1")
-    assert admin.patch(f"/api/users/{viewer_id}", json={"is_active": False}).status_code == 200
-    assert viewer.get("/api/auth/me").status_code == 401
+    assert admin.patch(f"/api/v1/users/{viewer_id}", json={"is_active": False}).status_code == 200
+    assert viewer.get("/api/v1/auth/me").status_code == 401
     _, login = _login(stack, VIEWER_EMAIL, "reset-password-1")
     assert login.status_code == 401
-    assert admin.patch("/api/users/999999", json={"role": "viewer"}).status_code == 404
+    assert admin.patch("/api/v1/users/999999", json={"role": "viewer"}).status_code == 404
 
 
 def test_changing_your_password_ends_other_sessions_but_keeps_yours(stack):
     first, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
     second, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
 
-    wrong = first.post("/api/auth/password", json={"current_password": "nope", "new_password": "brand-new-pass-1"})
+    wrong = first.post("/api/v1/auth/password", json={"current_password": "nope", "new_password": "brand-new-pass-1"})
     assert wrong.status_code == 400
-    changed = first.post("/api/auth/password", json={"current_password": VIEWER_PASSWORD, "new_password": "brand-new-pass-1"})
+    changed = first.post("/api/v1/auth/password", json={"current_password": VIEWER_PASSWORD, "new_password": "brand-new-pass-1"})
     assert changed.status_code == 204
 
-    assert first.get("/api/auth/me").status_code == 200
-    assert second.get("/api/auth/me").status_code == 401
+    assert first.get("/api/v1/auth/me").status_code == 200
+    assert second.get("/api/v1/auth/me").status_code == 401
     _, login = _login(stack, VIEWER_EMAIL, "brand-new-pass-1")
     assert login.status_code == 200
 
@@ -263,7 +263,7 @@ def test_create_admin_command_creates_and_recovers_admins(stack, monkeypatch):
 
     viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
     assert cli.main(["create-admin", VIEWER_EMAIL]) == 0
-    assert viewer.get("/api/auth/me").status_code == 401
+    assert viewer.get("/api/v1/auth/me").status_code == 401
     _, login = _login(stack, VIEWER_EMAIL, "recovered-pass-1")
     assert login.json()["role"] == "admin"
 
@@ -293,6 +293,15 @@ def test_every_route_outside_the_public_list_requires_a_login():
     ]
     assert unprotected == []
 
+    unversioned = [
+        route.path for route in main.app.routes
+        if isinstance(route, APIRoute)
+        and route.path not in {"/", "/health"}
+        and not route.path.startswith(f"{main.API_PREFIX}/")
+    ]
+    assert main.API_PREFIX == "/api/v1"
+    assert unversioned == []
+
 
 def test_viewers_read_operators_work_and_admins_destroy(stack, monkeypatch):
     from app.tasks import download
@@ -303,18 +312,18 @@ def test_viewers_read_operators_work_and_admins_destroy(stack, monkeypatch):
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
     anonymous = stack[3](stack[0])
 
-    assert anonymous.get("/api/stats").status_code == 401
+    assert anonymous.get("/api/v1/stats").status_code == 401
     assert anonymous.get("/health").status_code == 200
-    assert viewer.get("/api/stats").status_code == 200
-    assert viewer.get("/api/videos/").json()["total"] == 2
-    assert viewer.post("/api/videos/retry-failed").status_code == 403
-    assert operator.post("/api/videos/retry-failed").status_code == 200
+    assert viewer.get("/api/v1/stats").status_code == 200
+    assert viewer.get("/api/v1/videos/").json()["total"] == 2
+    assert viewer.post("/api/v1/videos/retry-failed").status_code == 403
+    assert operator.post("/api/v1/videos/retry-failed").status_code == 200
 
-    assert operator.post("/api/settings/", json={}).status_code == 403
-    assert operator.post("/api/logs/prune").status_code == 403
-    assert operator.delete("/api/videos/1").status_code == 403
-    assert operator.delete("/api/channels/3").status_code == 403
-    assert admin.delete("/api/videos/999").status_code == 404
+    assert operator.post("/api/v1/settings/", json={}).status_code == 403
+    assert operator.post("/api/v1/logs/prune").status_code == 403
+    assert operator.delete("/api/v1/videos/1").status_code == 403
+    assert operator.delete("/api/v1/channels/3").status_code == 403
+    assert admin.delete("/api/v1/videos/999").status_code == 404
 
 
 def test_only_admins_requeue_a_video_whose_chunks_a_download_would_delete(stack, monkeypatch):
@@ -325,22 +334,22 @@ def test_only_admins_requeue_a_video_whose_chunks_a_download_would_delete(stack,
     operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
 
-    assert operator.post("/api/videos/1/stop").status_code == 409
-    assert operator.post("/api/videos/1/reset?force=true").status_code == 403
-    assert operator.post("/api/videos/1/retry?force=true").status_code == 403
-    assert operator.post("/api/videos/1/refine-vad").status_code == 403
-    assert operator.post("/api/chunks/reprocess-lengthy").status_code == 403
+    assert operator.post("/api/v1/videos/1/stop").status_code == 409
+    assert operator.post("/api/v1/videos/1/reset?force=true").status_code == 403
+    assert operator.post("/api/v1/videos/1/retry?force=true").status_code == 403
+    assert operator.post("/api/v1/videos/1/refine-vad").status_code == 403
+    assert operator.post("/api/v1/chunks/reprocess-lengthy").status_code == 403
 
     with stack[1]() as db:
         db.get(models.Video, 1).status = "failed"
         db.commit()
-    assert operator.post("/api/videos/1/reset").status_code == 403
-    assert operator.post("/api/videos/retry-failed").json()["message"] == "Retry triggered for 1 videos"
+    assert operator.post("/api/v1/videos/1/reset").status_code == 403
+    assert operator.post("/api/v1/videos/retry-failed").json()["message"] == "Retry triggered for 1 videos"
     with stack[1]() as db:
         assert db.get(models.Video, 1).status == "failed"
         assert db.get(models.Video, 2).status == "pending"
 
-    assert admin.post("/api/videos/1/reset").status_code == 200
+    assert admin.post("/api/v1/videos/1/reset").status_code == 200
 
 
 def test_successful_changes_are_recorded_with_the_user_who_made_them(stack, monkeypatch):
@@ -352,22 +361,22 @@ def test_successful_changes_are_recorded_with_the_user_who_made_them(stack, monk
     operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
     operator_id = _user_id(stack, OPERATOR_EMAIL)
 
-    viewer.get("/api/videos/")
-    viewer.post("/api/videos/retry-failed")
-    operator.post("/api/videos/1/reset?force=true")
-    operator.post("/api/videos/2/retry?force=false")
+    viewer.get("/api/v1/videos/")
+    viewer.post("/api/v1/videos/retry-failed")
+    operator.post("/api/v1/videos/1/reset?force=true")
+    operator.post("/api/v1/videos/2/retry?force=false")
 
     with stack[1]() as db:
         entries = [(log.user_id, log.message) for log in db.query(models.ActivityLog).order_by(models.ActivityLog.id)]
     assert entries == [
         (_user_id(stack, VIEWER_EMAIL), f"{VIEWER_EMAIL}: signed in"),
         (operator_id, f"{OPERATOR_EMAIL}: signed in"),
-        (operator_id, f"{OPERATOR_EMAIL}: POST /api/videos/2/retry"),
+        (operator_id, f"{OPERATOR_EMAIL}: POST /api/v1/videos/2/retry"),
     ]
 
-    assert all(log["user_id"] is None for log in viewer.get("/api/logs/").json())
+    assert all(log["user_id"] is None for log in viewer.get("/api/v1/logs/").json())
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
-    assert f"{OPERATOR_EMAIL}: POST /api/videos/2/retry" in [log["message"] for log in admin.get("/api/logs/").json()]
+    assert f"{OPERATOR_EMAIL}: POST /api/v1/videos/2/retry" in [log["message"] for log in admin.get("/api/v1/logs/").json()]
 
 
 def test_a_change_after_a_rollback_is_still_answered_and_audited(stack, monkeypatch):
@@ -378,18 +387,18 @@ def test_a_change_after_a_rollback_is_still_answered_and_audited(stack, monkeypa
     operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
 
     upload = b"https://example.com/c3\nhttps://example.com/new\n"
-    response = operator.post("/api/channels/upload", files={"file": ("channels.txt", upload)})
+    response = operator.post("/api/v1/channels/upload", files={"file": ("channels.txt", upload)})
 
     assert response.status_code == 200
     with stack[1]() as db:
         messages = [log.message for log in db.query(models.ActivityLog)]
-    assert f"{OPERATOR_EMAIL}: POST /api/channels/upload" in messages
+    assert f"{OPERATOR_EMAIL}: POST /api/v1/channels/upload" in messages
 
 
 def test_sessions_are_never_extended_beyond_their_lifetime(stack):
     viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
     for _ in range(3):
-        assert viewer.get("/api/auth/me").status_code == 200
+        assert viewer.get("/api/v1/auth/me").status_code == 200
     assert not any(key.startswith("session:") for key in getattr(stack[2], "expired", []))
 
 
@@ -397,9 +406,9 @@ def test_an_admin_resetting_their_own_password_stays_signed_in(stack):
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
     other_device, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
 
-    assert admin.patch(f"/api/users/{_user_id(stack, ADMIN_EMAIL)}", json={"password": "own-new-pass-1"}).status_code == 200
-    assert admin.get("/api/auth/me").status_code == 200
-    assert other_device.get("/api/auth/me").status_code == 401
+    assert admin.patch(f"/api/v1/users/{_user_id(stack, ADMIN_EMAIL)}", json={"password": "own-new-pass-1"}).status_code == 200
+    assert admin.get("/api/v1/auth/me").status_code == 200
+    assert other_device.get("/api/v1/auth/me").status_code == 401
 
 
 def test_an_unknown_role_in_the_database_is_refused_not_a_crash(stack):
@@ -409,4 +418,4 @@ def test_an_unknown_role_in_the_database_is_refused_not_a_crash(stack):
     with stack[1]() as db:
         db.query(models.User).filter_by(email=VIEWER_EMAIL).one().role = "owner"
         db.commit()
-    assert viewer.get("/api/videos/").status_code == 403
+    assert viewer.get("/api/v1/videos/").status_code == 403

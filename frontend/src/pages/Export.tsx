@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { triggerExport, getJobs, getChannels, downloadFile } from '../api';
+import { triggerExport, getJobs, getChannels, downloadFile, errorDetail, type Channel, type Job } from '../api';
 import { Download, Share2, CheckCircle, RefreshCw, Layers, Edit3 } from 'lucide-react';
 import { useAuth } from '../useAuth';
 
 const Export = () => {
     const { can } = useAuth();
-    const [jobs, setJobs] = useState<any[]>([]);
-    const [channels, setChannels] = useState<any[]>([]);
+    const [jobs, setJobs] = useState<Job[]>([]);
+    const [channels, setChannels] = useState<Channel[]>([]);
     const [selectedChannels, setSelectedChannels] = useState<number[]>([]);
     const [customNames, setCustomNames] = useState<{ [key: number]: string }>({});
     const [repoId, setRepoId] = useState('');
@@ -26,15 +26,14 @@ const Export = () => {
 
     const loadJobs = () => {
         getJobs().then(data => {
-            setJobs(data.filter((j: any) => j.job_type === 'export'));
+            setJobs(data.filter((j) => j.job_type === 'export'));
         });
     };
 
     const loadChannels = () => {
         getChannels().then(data => {
             setChannels(data);
-            // Default to selecting all channels
-            setSelectedChannels(data.map((c: any) => c.id));
+            setSelectedChannels(data.map((c) => c.id));
         });
     };
 
@@ -69,7 +68,6 @@ const Export = () => {
 
         setLoading(true);
         try {
-            // Convert customNames keys to strings for API
             const channelNamesStr: { [key: string]: string } = {};
             selectedChannels.forEach(id => {
                 if (customNames[id]) {
@@ -89,9 +87,9 @@ const Export = () => {
             });
             loadJobs();
             alert("Export job started!");
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert("Failed to start export: " + (err.response?.data?.detail || err.message));
+            alert("Failed to start export: " + errorDetail(err));
         } finally {
             setLoading(false);
         }
@@ -106,7 +104,6 @@ const Export = () => {
                     <h3 style={{ marginBottom: '1.5rem' }}>Dataset Configuration</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
 
-                        {/* Channel Selection */}
                         <div style={{ marginBottom: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '1rem' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                                 <label style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -141,7 +138,6 @@ const Export = () => {
                                             </span>
                                         </label>
 
-                                        {/* Custom Name Input */}
                                         {selectedChannels.includes(channel.id) && (
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                                                 <Edit3 size={14} color="var(--text-secondary)" />
@@ -241,10 +237,10 @@ const Export = () => {
                         Generate the dataset locally and download the Parquet files (plus manifest).
                         A HuggingFace token is only needed to also push to the Hub.
                     </p>
-                    <button onClick={() => downloadFile('/api/export/download')} className="btn btn-primary" style={{ width: 'fit-content' }}>
+                    <button onClick={() => downloadFile('/export/download')} className="btn btn-primary" style={{ width: 'fit-content' }}>
                         <Download size={18} /> Download Dataset
                     </button>
-                    <button onClick={() => downloadFile('/api/export/csv')} className="btn" style={{ width: 'fit-content', marginTop: '0.5rem' }}>
+                    <button onClick={() => downloadFile('/export/csv')} className="btn" style={{ width: 'fit-content', marginTop: '0.5rem' }}>
                         <Download size={18} /> Download Transcripts CSV
                     </button>
                 </div>

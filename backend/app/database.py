@@ -23,7 +23,6 @@ engine = create_engine(
     **engine_args
 )
 
-# Enable WAL mode for SQLite
 @event.listens_for(engine, "connect")
 def set_sqlite_pragma(dbapi_connection, connection_record):
     if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):

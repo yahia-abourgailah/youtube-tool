@@ -84,17 +84,14 @@ def main():
             wav_name = f"{chunk_id}.wav"
             txt_name = f"{chunk_id}.txt"
 
-            # Copy wav
             dst_wav = os.path.join(OUTPUT_DIR, "wavs", wav_name)
             if not os.path.exists(dst_wav):
                 shutil.copy2(local_path, dst_wav)
 
-            # Write label
             dst_txt = os.path.join(OUTPUT_DIR, "labels", txt_name)
             with open(dst_txt, "w", encoding="utf-8") as f:
                 f.write(transcript.strip())
 
-            # Write metadata row
             writer.writerow([f"wavs/{wav_name}", transcript.strip(), SPEAKER, round(duration, 3)])
             written += 1
 

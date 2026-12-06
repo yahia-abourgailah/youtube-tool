@@ -33,20 +33,17 @@ def read_videos(
     if status:
         query = query.filter(models.Video.status == status)
     if search:
-        # Search in id, video_id or title
         search_filter = f"%{search}%"
         filters = [
             models.Video.video_id.ilike(search_filter),
             models.Video.title.ilike(search_filter)
         ]
         
-        # If search is a number, also search by internal ID
         if search.isascii() and search.isdigit() and int(search) <= MAX_DB_INTEGER:
             filters.append(models.Video.id == int(search))
             
         query = query.filter(or_(*filters))
     
-    # Dynamic sorting
     if sort_by in SORTABLE_COLUMNS:
         column = models.Video.__table__.columns[sort_by]
         if sort_order == "desc":
@@ -152,7 +149,6 @@ def stop_video_task(video_id: int, db: Session = Depends(database.get_db)):
         try:
             celery_app.control.revoke(video.celery_task_id, terminate=True)
         except Exception as e:
-            # Task might have already finished or be unknown
             pass
     
     video.celery_task_id = None
@@ -177,7 +173,6 @@ def reset_video(video_id: int, force: bool = False, db: Session = Depends(databa
     video.status = "pending"
     video.celery_task_id = None
     video.retry_count = 0
-    # Clear the previous error so the auto-retry sweep treats this as a fresh video
     video.error_message = None
     db.commit()
     return {"message": "Video reset"}

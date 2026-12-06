@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Save, RefreshCcw } from 'lucide-react';
-import { getSettings, updateSettings } from '../api';
+import { getSettings, updateSettings, errorDetail } from '../api';
 import { useAuth } from '../useAuth';
 
 const Settings = () => {
@@ -9,8 +9,8 @@ const Settings = () => {
         sample_rate: 16000,
         silence_thresh: -40,
         min_silence_len: 700,
-        min_chunk_len: 1, // Store as seconds for UI
-        max_chunk_len: 20, // Store as seconds for UI
+        min_chunk_len: 1,
+        max_chunk_len: 20,
         retry_count: 3,
         vad_threshold: 0.25,
         min_speech_duration_ms: 250,
@@ -42,7 +42,6 @@ const Settings = () => {
     const handleSave = async () => {
         setSaving(true);
         try {
-            // Convert seconds back to milliseconds for backend
             const backendData = {
                 ...settings,
                 min_chunk_len: Math.round(settings.min_chunk_len * 1000),
@@ -50,9 +49,9 @@ const Settings = () => {
             };
             await updateSettings(backendData);
             alert('Settings saved successfully!');
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert(`Failed to save settings: ${err.response?.data?.detail || err.message}`);
+            alert(`Failed to save settings: ${errorDetail(err)}`);
         } finally {
             setSaving(false);
         }

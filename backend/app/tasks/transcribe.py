@@ -22,23 +22,16 @@ ASR_ENDPOINT = os.getenv("ASR_ENDPOINT", "http://107.170.20.205:8000/transcribe"
 ASR_API_KEY = os.getenv("ASR_API_KEY")
 ASR_API_SECRET = os.getenv("ASR_API_SECRET")
 MAX_WORKERS = int(os.getenv("ASR_WORKERS", "5"))
-# ASR server allows ASR_RATE_LIMIT requests per minute; pace calls across all workers via Redis
 ASR_RATE_LIMIT = max(1, int(os.getenv("ASR_RATE_LIMIT", "30")))
 ASR_MIN_INTERVAL_MS = int(60000 / ASR_RATE_LIMIT * 1.1)
 ASR_MODEL_NAME = os.getenv("ASR_MODEL_NAME", "")
 ASR_MODEL_VERSION = os.getenv("ASR_MODEL_VERSION", "")
 ASR_LANGUAGE = os.getenv("ASR_LANGUAGE", "ar-EG")
-# The ASR server drops the last words when speech runs to the very end of the file,
-# so append trailing silence to the copy we send (the chunk file itself is unchanged)
 ASR_PAD_MS = int(os.getenv("ASR_PAD_MS", "500"))
-# Re-check each chunk's ending by transcribing its last ASR_TAIL_MS on its own (costs 1 extra request per chunk)
 ASR_TAIL_CHECK = os.getenv("ASR_TAIL_CHECK", "true").lower() == "true"
 ASR_TAIL_MS = int(os.getenv("ASR_TAIL_MS", "4000"))
 ASR_RETRY_PADS_MS = [0, 1000, 250]
-# Share of the tail clip's words that must appear, in order, at the end of the full transcript
 ASR_TAIL_MATCH = float(os.getenv("ASR_TAIL_MATCH", "0.7"))
-# Failed chunks are retried by the auto-transcription sweep with exponential
-# backoff (15m, 30m, 1h, ...) capped here, so a bad chunk can't hammer the server.
 MAX_BACKOFF_MINUTES = int(os.getenv("AUTO_TRANSCRIBE_MAX_BACKOFF_MINUTES", "360"))
 VIDEO_LOCK_TTL_SECONDS = 24 * 3600
 VIDEO_LOCK_REFRESH_SECONDS = 600
@@ -104,7 +97,17 @@ def wait_for_asr_slot():
         time.sleep(0.2)
 
 
-def _collect_asr_meta(data: dict, meta: dict) -> None:
+@dataclass
+class AsrMeta:
+    """Provenance the ASR server reported for one transcript; unset fields were not reported."""
+
+    asr_model: Optional[str] = None
+    asr_version: Optional[str] = None
+    language: Optional[str] = None
+    confidence: Optional[float] = None
+
+
+def _collect_asr_meta(data: dict, meta: AsrMeta) -> None:
     """Copy model/confidence/language metadata from an ASR response when present."""
     model = data.get("model") or data.get("model_name") or ASR_MODEL_NAME
     version = data.get("version") or data.get("model_version") or ASR_MODEL_VERSION
@@ -112,19 +115,19 @@ def _collect_asr_meta(data: dict, meta: dict) -> None:
     confidence = data.get("confidence", data.get("score", data.get("probability")))
 
     if model:
-        meta["asr_model"] = str(model)[:100]
+        meta.asr_model = str(model)[:100]
     if version:
-        meta["asr_version"] = str(version)[:100]
+        meta.asr_version = str(version)[:100]
     if language:
-        meta["language"] = str(language)[:20]
+        meta.language = str(language)[:20]
     if confidence is not None:
         try:
-            meta["confidence"] = float(confidence)
+            meta.confidence = float(confidence)
         except (TypeError, ValueError):
             pass
 
 
-def _asr_request(segment: AudioSegment, chunk_id: int, max_retries: int, meta_out: Optional[dict] = None) -> Optional[str]:
+def _asr_request(segment: AudioSegment, chunk_id: int, max_retries: int, meta_out: Optional[AsrMeta] = None) -> Optional[str]:
     """Send one audio segment to the ASR server. Returns the text ('' if none), or None on failure."""
     headers = {
         "X-API-Key": ASR_API_KEY,
@@ -185,7 +188,6 @@ _AR_MARKS = re.compile(r"[\u064B-\u0652\u0640]|[^\w]")
 def _tokens(text: str) -> list:
     """(original word, normalized word) pairs, so spelling variants like ة/ه or أ/ا still match."""
     pairs = []
-    # "بتغني..كل" -> "بتغني.. كل": punctuation glued to the next word hides that word
     text = _GLUED_PUNCT.sub(r"\1 ", text)
     for word in text.split():
         norm = _AR_MARKS.sub("", word).lower().translate(_AR_LETTERS)
@@ -253,7 +255,6 @@ def _stitch(full_text: str, tail_text: str) -> Optional[str]:
 
     missing = tail[best_cut:]
     head = full_text.rstrip()
-    # The full transcript often ends with a half word ("خطو"); replace it with the complete one
     if missing and window[-1] != tail_norm[best_cut - 1] and _same_word(window[-1], missing[0][1]):
         head = head.rsplit(maxsplit=1)[0] if " " in head else ""
     return f"{head} {' '.join(orig for orig, _ in missing)}".strip()
@@ -280,7 +281,7 @@ def transcribe_audio_file(file_path: str, chunk_id: int, max_retries: int = 5) -
     Returns ``(text, metadata)``; metadata holds whatever model/confidence/language
     information the ASR server reported.
     """
-    meta: dict = {}
+    meta = AsrMeta()
     segment = AudioSegment.from_file(file_path)
     text = _asr_request(_padded(segment, ASR_PAD_MS), chunk_id, max_retries, meta_out=meta)
     if not text or not ASR_TAIL_CHECK or len(segment) < ASR_TAIL_MS + 2000:
@@ -292,7 +293,7 @@ def transcribe_audio_file(file_path: str, chunk_id: int, max_retries: int = 5) -
 
     logger.info(f"Chunk {chunk_id}: transcript is missing its last words, retrying with other paddings")
     for pad_ms in ASR_RETRY_PADS_MS:
-        retry_meta: dict = {}
+        retry_meta = AsrMeta()
         retry_text = _asr_request(_padded(segment, pad_ms), chunk_id, max_retries, meta_out=retry_meta)
         if retry_text and _tail_covered(retry_text, tail_text):
             logger.info(f"Chunk {chunk_id}: complete transcript with {pad_ms}ms padding")
@@ -343,21 +344,21 @@ def process_chunk_transcription(chunk_id: int, file_path: str, max_retries: int 
         return False
 
 
-def _save_transcript(chunk_id: int, file_path: str, transcribed_text: str, meta: dict) -> bool:
+def _save_transcript(chunk_id: int, file_path: str, transcribed_text: str, meta: AsrMeta) -> bool:
     """Store the transcript and provenance on the chunk, plus a ``.txt`` sidecar next to its audio."""
     with database.SessionLocal() as db:
         chunk = db.query(models.AudioChunk).filter(models.AudioChunk.id == chunk_id).first()
         if not chunk:
             return False
         chunk.transcript_text = transcribed_text
-        if meta.get("asr_model"):
-            chunk.asr_model = meta["asr_model"]
-        if meta.get("asr_version"):
-            chunk.asr_version = meta["asr_version"]
-        if meta.get("language"):
-            chunk.language = meta["language"]
-        if meta.get("confidence") is not None:
-            chunk.confidence = meta["confidence"]
+        if meta.asr_model:
+            chunk.asr_model = meta.asr_model
+        if meta.asr_version:
+            chunk.asr_version = meta.asr_version
+        if meta.language:
+            chunk.language = meta.language
+        if meta.confidence is not None:
+            chunk.confidence = meta.confidence
         db.commit()
     try:
         with open(paths.transcript_path(file_path), "w", encoding="utf-8") as f:
@@ -571,7 +572,6 @@ def auto_transcribe_sweep_task(self):
     if not settings_util.get_settings().auto_transcribe:
         return "Auto transcription disabled"
 
-    # Prevent overlapping sweeps if one takes longer than the beat interval
     if not _redis.set("auto_transcribe:sweep", 1, nx=True, ex=900):
         return "Sweep already running"
 

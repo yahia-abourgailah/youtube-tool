@@ -1,8 +1,30 @@
-from celery import Celery
+import logging
+
+from celery import Celery, current_task
+from celery.signals import setup_logging
 import os
 from dotenv import load_dotenv
 
+from .utils import json_logging
+
 load_dotenv()
+
+
+class CurrentTaskFilter(logging.Filter):
+    """Adds the running Celery task's id and name to every record logged inside it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if current_task and current_task.request and current_task.request.id:
+            record.task_id = current_task.request.id
+            record.task_name = current_task.name
+        return True
+
+
+@setup_logging.connect
+def configure_worker_logging(**_kwargs) -> None:
+    json_logging.configure_logging()
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(CurrentTaskFilter())
 
 redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
@@ -23,15 +45,12 @@ celery_app.conf.update(
     task_track_started=True,
     task_send_sent_event=True,
     task_acks_late=True,
-    broker_transport_options={"visibility_timeout": 43200},  # 12 hours — prevents Redis re-delivering long tasks
-    # Each download/split task can hold a long video in memory; keep this low on a laptop
+    broker_transport_options={"visibility_timeout": 43200},
     worker_concurrency=int(os.getenv("CELERY_CONCURRENCY", "2")),
     worker_max_tasks_per_child=int(os.getenv("CELERY_MAX_TASKS_PER_CHILD", "10")),
     task_prefetch_multiplier=1
 )
 
-# Periodic safety nets. Each task checks its own "auto_*" setting, so it is a
-# cheap no-op when the corresponding toggle is off.
 beat_schedule = {}
 
 _auto_sweep_minutes = int(os.getenv("AUTO_TRANSCRIBE_SWEEP_MINUTES", "15"))

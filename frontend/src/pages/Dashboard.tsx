@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { getStats, getJobs } from '../api';
+import { getStats, getJobs, type Job, type Stats } from '../api';
 
 const Dashboard = () => {
-    const [stats, setStats] = useState<any>(null);
-    const [jobs, setJobs] = useState<any[]>([]);
+    const [stats, setStats] = useState<Stats | null>(null);
+    const [jobs, setJobs] = useState<Job[]>([]);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -57,7 +57,7 @@ const Dashboard = () => {
                     <p style={{ color: 'var(--text-secondary)' }}>No activity logs yet. Start processing videos or exporting datasets to see activity.</p>
                 ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        {jobs.slice(0, 10).map((job: any) => (
+                        {jobs.slice(0, 10).map((job) => (
                             <div key={job.id} style={{
                                 display: 'flex',
                                 justifyContent: 'space-between',

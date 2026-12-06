@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.esm.js';
-import { trimChunk, chunkAudioUrl } from '../api';
+import { trimChunk, chunkAudioUrl, errorDetail, type AudioChunk } from '../api';
 import { Play, Save, X } from 'lucide-react';
 import { useAuth } from '../useAuth';
 
 interface WaveformTrimmerProps {
     chunkId: string;
     duration: number;
-    onSave: (updatedChunk: any) => void;
+    onSave: (updatedChunk: AudioChunk) => void;
     onCancel: () => void;
 }
 
@@ -93,8 +93,8 @@ const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimme
         try {
             const updated = await trimChunk(chunkId, trimStart, trimEnd);
             onSave(updated);
-        } catch (err: any) {
-            alert('Failed to trim: ' + (err.response?.data?.detail || err.message));
+        } catch (err) {
+            alert('Failed to trim: ' + errorDetail(err));
         } finally {
             setSaving(false);
         }

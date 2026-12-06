@@ -220,7 +220,7 @@ def test_confidence_belongs_to_the_transcript_that_is_returned(transcribe, monke
     def fake_asr(segment, chunk_id, max_retries, meta_out=None):
         text, confidence = next(responses)
         if meta_out is not None:
-            meta_out["confidence"] = confidence
+            meta_out.confidence = confidence
         return text
 
     monkeypatch.setattr(transcribe, "_asr_request", fake_asr)
@@ -230,7 +230,7 @@ def test_confidence_belongs_to_the_transcript_that_is_returned(transcribe, monke
     text, meta = transcribe.transcribe_audio_file("chunk.wav", chunk_id=1)
 
     assert text == full_text
-    assert meta["confidence"] == 0.62
+    assert meta.confidence == 0.62
 
 
 def test_unsplit_piece_is_discarded_and_the_original_chunk_kept(tmp_path):
@@ -245,7 +245,10 @@ def test_unsplit_piece_is_discarded_and_the_original_chunk_kept(tmp_path):
     duplicate.write_bytes(b"audio")
 
     assert process.MIN_PIECES_FOR_RESPLIT == 2
-    process._discard_unsplit_pieces([{"file_path": str(duplicate)}], str(original))
+    piece = process.audio.SplitChunk(
+        chunk_id="abc_chunk_0_ref_chunk_0", file_path=str(duplicate), duration=1.0, start_time=0.0, end_time=1.0
+    )
+    process._discard_unsplit_pieces([piece], str(original))
 
     assert original.exists()
     assert not duplicate.exists()
@@ -419,14 +422,14 @@ def test_unauthorized_response_keeps_cors_headers_and_params_are_bounded():
 
     client = TestClient(app)
     origin = "http://localhost:5173"
-    denied = client.get("/api/videos/", headers={"Origin": origin})
+    denied = client.get("/api/v1/videos/", headers={"Origin": origin})
     assert denied.status_code == 401
     assert denied.headers.get("access-control-allow-origin") == origin
 
     app.dependency_overrides[auth.current_user] = lambda: models.User(id=1, role="admin", is_active=True)
     try:
-        assert client.get("/api/qa/report?sample_limit=-1").status_code == 422
-        assert client.post("/api/logs/prune?days=99999999").status_code == 422
+        assert client.get("/api/v1/qa/report?sample_limit=-1").status_code == 422
+        assert client.post("/api/v1/logs/prune?days=99999999").status_code == 422
     finally:
         app.dependency_overrides.clear()
 
@@ -637,7 +640,7 @@ def test_no_transaction_is_held_open_during_the_asr_call(transcribe, monkeypatch
 
     def asr(path, chunk_id, max_retries):
         sessions_open_during_asr.append(len(open_sessions))
-        return "نص", {}
+        return "نص", transcribe.AsrMeta()
 
     audio = tmp_path / "a.wav"
     audio.write_bytes(b"")
@@ -717,19 +720,26 @@ def test_channel_transcription_logs_are_tagged_with_the_channel(transcribe, db, 
 
 
 def test_failed_settings_save_keeps_the_previous_file(monkeypatch, tmp_path):
-    _settings_module()
+    schemas = _settings_module()
     from app.utils import settings as settings_util
 
     path = tmp_path / "settings.json"
     monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
 
-    settings_util.save_settings({"max_chunk_len": 12000})
-    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+    saved = schemas.Settings(max_chunk_len=12000)
+    settings_util.save_settings(saved)
+    assert settings_util.get_settings() == saved
 
-    with pytest.raises(TypeError):
-        settings_util.save_settings({"max_chunk_len": object()})
+    def fail_mid_write(*args, **kwargs):
+        raise OSError("disk full")
 
-    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+    monkeypatch.setattr(settings_util.json, "dump", fail_mid_write)
+    with pytest.raises(OSError):
+        settings_util.save_settings(schemas.Settings(max_chunk_len=15000))
+    monkeypatch.undo()
+    monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
+
+    assert settings_util.get_settings() == saved
     assert [entry.name for entry in tmp_path.iterdir()] == ["settings.json"]
 
 
@@ -785,3 +795,52 @@ def test_source_cleanup_helpers_each_remove_only_their_own_files(monkeypatch, tm
     assert storage.cleanup_video_sources(video) == 2 * len(storage.SOURCE_SUFFIXES)
     assert remaining(video_directory) == {"abc_chunk_0001.wav", "abc_metadata.json"}
     assert remaining(tmp_path) == {"abc_metadata.json"}
+
+
+def test_log_records_are_single_line_json_with_extras_and_tracebacks():
+    import logging
+
+    from app.utils import json_logging
+
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        record = logging.getLogger("app.test").makeRecord(
+            "app.test", logging.ERROR, __file__, 1, "failed %s", ("job\n7",), sys.exc_info(), extra={"video_id": 42, "level": "spoofed"}
+        )
+
+    line = json_logging.JsonFormatter().format(record)
+    entry = json.loads(line)
+
+    assert "\n" not in line
+    assert (entry["level"], entry["logger"], entry["message"], entry["video_id"]) == ("ERROR", "app.test", "failed job\n7", 42)
+    assert entry["timestamp"].endswith("+00:00")
+    assert "ValueError: boom" in entry["exception"]
+
+
+def test_configure_logging_takes_over_uvicorn_loggers_once(monkeypatch):
+    import logging
+
+    from app.utils import json_logging
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    access_logger = logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(access_logger, "handlers", [logging.NullHandler()])
+    monkeypatch.setattr(access_logger, "propagate", False)
+    monkeypatch.setenv("LOG_LEVEL", "warning")
+    original_level = root.level
+
+    try:
+        json_logging.configure_logging()
+        json_logging.configure_logging()
+
+        assert [type(handler.formatter) for handler in root.handlers] == [json_logging.JsonFormatter]
+        assert root.level == logging.WARNING
+        assert access_logger.handlers == [] and access_logger.propagate
+
+        monkeypatch.setenv("LOG_LEVEL", "")
+        json_logging.configure_logging()
+        assert root.level == logging.INFO
+    finally:
+        root.setLevel(original_level)

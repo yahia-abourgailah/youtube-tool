@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { getChunkStats } from '../api';
+import { getChunkStats, type ChunkStats } from '../api';
 import { BarChart3, Clock, Hash, Maximize2, Minimize2, TrendingUp } from 'lucide-react';
 
 const Statistics = () => {
-    const [stats, setStats] = useState<any>(null);
+    const [stats, setStats] = useState<ChunkStats | null>(null);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {

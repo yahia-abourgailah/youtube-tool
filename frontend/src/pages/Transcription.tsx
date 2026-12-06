@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { triggerTranscription, transcribeAllUntranscribed, getJobs, getChannels, getVideos, getSettings } from '../api';
+import { triggerTranscription, transcribeAllUntranscribed, getJobs, getChannels, getVideos, getSettings, errorDetail, type Channel, type Job, type Video } from '../api';
 import { Mic, CheckCircle, RefreshCw, Layers, Film, Search, Zap } from 'lucide-react';
 import { useAuth } from '../useAuth';
 
@@ -7,15 +7,15 @@ type Mode = 'channel' | 'video';
 
 const Transcription = () => {
     const { can } = useAuth();
-    const [jobs, setJobs] = useState<any[]>([]);
-    const [channels, setChannels] = useState<any[]>([]);
+    const [jobs, setJobs] = useState<Job[]>([]);
+    const [channels, setChannels] = useState<Channel[]>([]);
     const [selectedChannels, setSelectedChannels] = useState<number[]>([]);
     const [forceRetranscribe, setForceRetranscribe] = useState(false);
     const [loading, setLoading] = useState(false);
     const [autoTranscribe, setAutoTranscribe] = useState(false);
 
     const [mode, setMode] = useState<Mode>('channel');
-    const [videos, setVideos] = useState<any[]>([]);
+    const [videos, setVideos] = useState<Video[]>([]);
     const [selectedVideos, setSelectedVideos] = useState<number[]>([]);
     const [videoSearch, setVideoSearch] = useState('');
     const [videosLoading, setVideosLoading] = useState(false);
@@ -36,7 +36,7 @@ const Transcription = () => {
 
     const loadJobs = () => {
         getJobs().then(data => {
-            setJobs(data.filter((j: any) => j.job_type === 'transcription'));
+            setJobs(data.filter((j) => j.job_type === 'transcription'));
         });
     };
 
@@ -110,9 +110,9 @@ const Transcription = () => {
             await triggerTranscription(payload);
             loadJobs();
             alert("Transcription job started!");
-        } catch (err: any) {
+        } catch (err) {
             console.error(err);
-            alert("Failed to start transcription: " + (err.response?.data?.detail || err.message));
+            alert("Failed to start transcription: " + errorDetail(err));
         } finally {
             setLoading(false);
         }
@@ -134,8 +134,8 @@ const Transcription = () => {
                             const res = await transcribeAllUntranscribed();
                             loadJobs();
                             alert(res.message);
-                        } catch (err: any) {
-                            alert('Failed: ' + (err.response?.data?.detail || err.message));
+                        } catch (err) {
+                            alert('Failed: ' + errorDetail(err));
                         } finally {
                             setLoading(false);
                         }
@@ -158,7 +158,6 @@ const Transcription = () => {
                     <h3 style={{ marginBottom: '1.5rem' }}>Transcription Configuration</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
 
-                        {/* Mode Toggle */}
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                             <button
                                 className={`btn ${mode === 'channel' ? 'btn-primary' : ''}`}
@@ -176,7 +175,6 @@ const Transcription = () => {
                             </button>
                         </div>
 
-                        {/* Channel Selection */}
                         {mode === 'channel' && (
                             <div style={{ marginBottom: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '1rem' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
@@ -216,7 +214,6 @@ const Transcription = () => {
                             </div>
                         )}
 
-                        {/* Video Selection */}
                         {mode === 'video' && (
                             <div style={{ marginBottom: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '1rem' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
@@ -231,7 +228,6 @@ const Transcription = () => {
                                         {filteredVideos.length > 0 && filteredVideos.every(v => selectedVideos.includes(v.id)) ? 'Deselect All' : 'Select All'}
                                     </button>
                                 </div>
-                                {/* Search */}
                                 <div style={{ position: 'relative', marginBottom: '0.5rem' }}>
                                     <Search size={14} style={{ position: 'absolute', left: '0.5rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                                     <input
