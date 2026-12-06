@@ -16,26 +16,19 @@ def get_channel_videos(channel_url: str) -> tuple[List[Dict[str, Any]], Optional
         logger.info(f"Fetching videos for channel: {channel_url}")
         is_playlist = "list=" in channel_url
         c = Playlist(channel_url) if is_playlist else Channel(channel_url)
-        # Some versions of pytubefix need standard Channel init, but we can try to force it to use WEB client
-        # if the default fails. For now, standard is safer for whole channel iteration.
         videos = []
         channel_name = None
         
-        # Try to get channel name
         try:
-            # Someytubefix versions might fail here if the channel page layout changed
             channel_name = c.title if is_playlist else c.channel_name
             logger.info(f"Channel name: {channel_name}")
         except Exception as name_err:
             logger.warning(f"Could not fetch channel name for {channel_url}: {str(name_err)}")
-            # Fallback to a cleaner version of the URL or just None
             channel_name = channel_url.split('/')[-1] if '/' in channel_url else channel_url
         
-        # Attempt to access videos property - this can be slow
         video_count = 0
         for video in c.videos:
             try:
-                # Access properties within a try block to catch unavailable videos
                 videos.append({
                     "video_id": video.video_id,
                     "title": video.title,
@@ -69,8 +62,6 @@ def download_audio(video_id: str, output_path: str) -> Optional[str]:
         url = f"https://www.youtube.com/watch?v={video_id}"
         yt = YouTube(url, use_oauth=False, allow_oauth_cache=True)
         
-        # Videos can carry extra AI-dubbed audio tracks (e.g. English); always take the
-        # original (default) track, at the highest bitrate
         audio_streams = yt.streams.filter(only_audio=True)
         original = [s for s in audio_streams if getattr(s, "is_default_audio_track", True)]
         audio_stream = max(original or audio_streams, key=lambda s: s.bitrate or 0, default=None)
@@ -78,12 +69,9 @@ def download_audio(video_id: str, output_path: str) -> Optional[str]:
             logger.error(f"No audio stream found for {video_id}")
             return None
         
-        # Download temp file
         temp_filename = f"{video_id}_temp.{audio_stream.subtype}"
         temp_path = audio_stream.download(output_path=output_path, filename=temp_filename)
         
-        # Convert straight to 16 kHz mono WAV with ffmpeg. It streams the file instead of
-        # loading hours of audio into memory, and the output is ~6x smaller than full-rate stereo.
         wav_filename = f"{video_id}_audio.wav"
         wav_path = os.path.join(output_path, wav_filename)
 
@@ -110,13 +98,12 @@ def download_transcript(video_id: str, output_path: str) -> Optional[str]:
         url = f"https://www.youtube.com/watch?v={video_id}"
         yt = YouTube(url)
         
-        # Try to find Arabic captions using caption_tracks
         ar_caption = None
         for track in yt.caption_tracks:
             if track.code == 'ar':
                 ar_caption = track
                 break
-            if track.code == 'a.ar': # Auto-generated
+            if track.code == 'a.ar':
                 ar_caption = track
         
         if ar_caption:

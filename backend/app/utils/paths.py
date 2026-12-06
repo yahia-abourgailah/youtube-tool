@@ -27,8 +27,6 @@ def resolve(path: str) -> str:
     if not path:
         return path
     if os.path.isabs(path):
-        # Rows created inside Docker start with /app/data. Remap them when the
-        # project is run locally so downloads/streaming keep working.
         normalized = path.replace("\\", "/")
         marker = "/data/"
         if normalized.startswith("/app/data/"):
@@ -41,7 +39,6 @@ def resolve(path: str) -> str:
     if normalized.startswith("./"):
         normalized = normalized[2:]
 
-    # Older rows were stored relative to the project root as "data/..."
     if normalized == "data" or normalized.startswith("data/"):
         return os.path.join(data_path(), normalized[len("data"):].lstrip("/"))
 

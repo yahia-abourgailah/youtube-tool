@@ -6,7 +6,6 @@ import { useAuth } from './useAuth';
 import Login from './pages/Login';
 import './index.css';
 
-// Lazy load pages
 const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const Channels = React.lazy(() => import('./pages/Channels'));
 const Videos = React.lazy(() => import('./pages/Videos'));
@@ -26,12 +25,10 @@ const Sidebar = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
   const location = useLocation();
   const { user, can, logout } = useAuth();
 
-  // Close sidebar on navigation (mobile)
   const handleNav = useCallback(() => {
     onClose();
   }, [onClose]);
 
-  // Re-check on every route change to auto-close
   React.useEffect(() => {
     onClose();
   }, [location.pathname, onClose]);

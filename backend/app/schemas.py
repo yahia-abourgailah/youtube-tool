@@ -7,7 +7,7 @@ from datetime import datetime
 from .roles import Role
 
 class ChannelBase(BaseModel):
-    url: str # More permissive than HttpUrl
+    url: str
     name: Optional[str] = None
     speaker: Optional[str] = None
 
@@ -86,8 +86,8 @@ class AudioChunkTranscriptUpdate(BaseModel):
     transcript_text: str
 
 class AudioChunkTrimRequest(BaseModel):
-    trim_start: float  # seconds from beginning to cut
-    trim_end: float    # new end point in seconds (from chunk start)
+    trim_start: float
+    trim_end: float
 
 class JobBase(BaseModel):
     job_type: str

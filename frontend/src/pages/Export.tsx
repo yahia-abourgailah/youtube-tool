@@ -33,7 +33,6 @@ const Export = () => {
     const loadChannels = () => {
         getChannels().then(data => {
             setChannels(data);
-            // Default to selecting all channels
             setSelectedChannels(data.map((c: any) => c.id));
         });
     };
@@ -69,7 +68,6 @@ const Export = () => {
 
         setLoading(true);
         try {
-            // Convert customNames keys to strings for API
             const channelNamesStr: { [key: string]: string } = {};
             selectedChannels.forEach(id => {
                 if (customNames[id]) {
@@ -106,7 +104,6 @@ const Export = () => {
                     <h3 style={{ marginBottom: '1.5rem' }}>Dataset Configuration</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
 
-                        {/* Channel Selection */}
                         <div style={{ marginBottom: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '1rem' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                                 <label style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -141,7 +138,6 @@ const Export = () => {
                                             </span>
                                         </label>
 
-                                        {/* Custom Name Input */}
                                         {selectedChannels.includes(channel.id) && (
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                                                 <Edit3 size={14} color="var(--text-secondary)" />

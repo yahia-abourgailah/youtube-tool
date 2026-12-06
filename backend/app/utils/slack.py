@@ -19,7 +19,6 @@ def notify_slack(message: str) -> bool:
     """
     webhook_url = os.getenv("SLACK_WEBHOOK_URL")
     
-    # If webhook URL is not configured, skip silently
     if not webhook_url:
         logger.debug("SLACK_WEBHOOK_URL not configured, skipping notification")
         return False

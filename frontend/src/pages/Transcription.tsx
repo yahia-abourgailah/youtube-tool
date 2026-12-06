@@ -158,7 +158,6 @@ const Transcription = () => {
                     <h3 style={{ marginBottom: '1.5rem' }}>Transcription Configuration</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
 
-                        {/* Mode Toggle */}
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                             <button
                                 className={`btn ${mode === 'channel' ? 'btn-primary' : ''}`}
@@ -176,7 +175,6 @@ const Transcription = () => {
                             </button>
                         </div>
 
-                        {/* Channel Selection */}
                         {mode === 'channel' && (
                             <div style={{ marginBottom: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '1rem' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
@@ -216,7 +214,6 @@ const Transcription = () => {
                             </div>
                         )}
 
-                        {/* Video Selection */}
                         {mode === 'video' && (
                             <div style={{ marginBottom: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '1rem' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
@@ -231,7 +228,6 @@ const Transcription = () => {
                                         {filteredVideos.length > 0 && filteredVideos.every(v => selectedVideos.includes(v.id)) ? 'Deselect All' : 'Select All'}
                                     </button>
                                 </div>
-                                {/* Search */}
                                 <div style={{ position: 'relative', marginBottom: '0.5rem' }}>
                                     <Search size={14} style={{ position: 'absolute', left: '0.5rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                                     <input

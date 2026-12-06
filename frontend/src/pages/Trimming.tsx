@@ -74,7 +74,6 @@ const Trimming = () => {
 
     return (
         <div style={{ display: 'flex', height: 'calc(100vh - 3rem)', gap: '1rem' }}>
-            {/* Left panel — chunk list */}
             <div style={{
                 width: 380,
                 minWidth: 380,
@@ -84,7 +83,6 @@ const Trimming = () => {
                 borderRadius: 'var(--radius-md)',
                 overflow: 'hidden',
             }}>
-                {/* Search */}
                 <div style={{ padding: '0.75rem', borderBottom: '1px solid var(--border)' }}>
                     <div style={{ position: 'relative' }}>
                         <Search size={16} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
@@ -106,7 +104,6 @@ const Trimming = () => {
                     </div>
                 </div>
 
-                {/* Scrollable list */}
                 <div style={{ flex: 1, overflowY: 'auto' }}>
                     {loading ? (
                         <div style={{ padding: '1.5rem', color: 'var(--text-secondary)', textAlign: 'center' }}>Loading...</div>
@@ -149,7 +146,6 @@ const Trimming = () => {
                     })}
                 </div>
 
-                {/* Pagination footer */}
                 <div style={{
                     padding: '0.5rem 0.75rem',
                     borderTop: '1px solid var(--border)',
@@ -182,7 +178,6 @@ const Trimming = () => {
                 </div>
             </div>
 
-            {/* Right panel — detail */}
             <div style={{
                 flex: 1,
                 background: 'var(--bg-secondary)',
@@ -206,7 +201,6 @@ const Trimming = () => {
                     </div>
                 ) : (
                     <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                        {/* Header row */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                             <div
                                 onClick={() => playAudio(selectedChunk.chunk_id)}
@@ -234,7 +228,6 @@ const Trimming = () => {
                             </div>
                         </div>
 
-                        {/* Waveform trimmer */}
                         <WaveformTrimmer
                             key={selectedChunk.chunk_id + '-' + selectedChunk.duration}
                             chunkId={selectedChunk.chunk_id}
@@ -245,7 +238,6 @@ const Trimming = () => {
                             onCancel={() => {}}
                         />
 
-                        {/* Read-only transcript */}
                         {selectedChunk.transcript_text && (
                             <div style={{
                                 background: 'var(--bg-primary)',

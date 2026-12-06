@@ -115,7 +115,6 @@ const Chunks = () => {
         const audio = audioRef.current;
         const chunk = chunks.find(c => c.chunk_id === id);
         if (activeChunkRef.current === id && audio.src) {
-            // Already loaded this chunk — no need to reload
             return Promise.resolve();
         }
         return new Promise((resolve) => {
@@ -138,7 +137,6 @@ const Chunks = () => {
     const playAudio = async (id: string) => {
         const audio = audioRef.current;
 
-        // Clicking the currently playing chunk → pause it
         if (playingId === id) {
             audio.pause();
             setPlayingId(null);
@@ -147,7 +145,6 @@ const Chunks = () => {
             return;
         }
 
-        // Paused on same chunk → resume from current position
         if (pausedId === id) {
             audio.play();
             setPlayingId(id);
@@ -156,7 +153,6 @@ const Chunks = () => {
             return;
         }
 
-        // Different chunk or first play — load then play from 0
         await loadAudioForChunk(id);
         audio.currentTime = 0;
         setCurrentTime(0);
@@ -171,13 +167,11 @@ const Chunks = () => {
         const audio = audioRef.current;
         setCurrentTime(time);
 
-        // If this chunk is already loaded (playing or paused), seek directly
         if (activeChunkRef.current === chunkId) {
             audio.currentTime = time;
             return;
         }
 
-        // Not loaded — load it first, then seek, leave it paused
         await loadAudioForChunk(chunkId);
         audio.currentTime = time;
         setPausedId(chunkId);

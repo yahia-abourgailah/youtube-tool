@@ -28,7 +28,6 @@ const Channels = () => {
         e.preventDefault();
         if (!url) return;
 
-        // Basic validation: ensure protocol if missing
         let targetUrl = url;
         if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
             targetUrl = 'https://' + targetUrl;

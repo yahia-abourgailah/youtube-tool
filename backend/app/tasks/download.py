@@ -14,16 +14,12 @@ logger = logging.getLogger(__name__)
 
 _redis = redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
 
-# Never auto-retry videos that need a human decision or that would hammer YouTube.
-# - "Stopped by user": the user explicitly stopped this video.
-# - "System Paused"/bot markers: re-queueing these risks an IP ban.
 SKIP_AUTO_RETRY_MARKERS = (
     "stopped by user",
     "system paused",
     "bot detection",
     "botdetection",
     "sign in to confirm you",
-    # Permanent YouTube errors: retrying these only burns requests
     "video unavailable",
     "private video",
     "members-only",
@@ -47,15 +43,12 @@ def process_channel_task(self, channel_id: int):
     
         videos, channel_name = youtube.get_channel_videos(channel.url)
         
-        # Update channel name if we got it from YouTube
         if channel_name and not channel.name:
             channel.name = channel_name
             db.commit()
         
         logger.info(f"Channel {channel_id} has {len(videos)} videos total.")
         
-        # A video can be in several playlists/channels; it is downloaded and transcribed once,
-        # under the first one that adds it (videos.video_id is unique)
         new_videos_count = 0
         duplicate_count = 0
         for v_data in videos:
@@ -75,12 +68,9 @@ def process_channel_task(self, channel_id: int):
             try:
                 db.flush()
             except IntegrityError:
-                # Another playlist processed at the same time added this video first.
-                # Everything before this point is already committed, so only this insert is undone.
                 db.rollback()
                 duplicate_count += 1
                 continue
-            # Queue individual video download (creates its own job record)
             queue_video_download(db, video)
             new_videos_count += 1
 
@@ -109,7 +99,6 @@ def process_channel_task(self, channel_id: int):
                 job.status = "failed"
             db.commit()
             
-            # Send Slack notification for channel processing errors
             slack.notify_slack(
                 f"🚨 *Channel Processing Error*\n"
                 f"Channel ID: {channel_id}\n"
@@ -137,13 +126,10 @@ def download_video_task(self, video_id: int):
         data_dir = os.path.join(base_data_dir, "channels", str(video.channel_id), "videos", str(video.video_id))
         os.makedirs(data_dir, exist_ok=True)
         
-        # Download audio
         audio_path = youtube.download_audio(video.video_id, data_dir)
         if not audio_path:
             raise Exception("Failed to download audio")
             
-        # YouTube captions aren't used (transcripts come from the ASR server), and fetching them
-        # costs extra YouTube requests that trigger 429 rate limits, so they are off by default
         if os.getenv("DOWNLOAD_CAPTIONS", "false").lower() == "true":
             transcript_path = youtube.download_transcript(video.video_id, data_dir)
             if not transcript_path:
@@ -156,7 +142,6 @@ def download_video_task(self, video_id: int):
             activity_log.log_activity(db, f"Audio downloaded successfully.", video_id=video_id)
             video.error_message = None
             
-        # Save metadata
         youtube.save_metadata(video.video_id, {
             "video_id": video.video_id,
             "title": video.title,
@@ -165,35 +150,29 @@ def download_video_task(self, video_id: int):
         }, data_dir)
         
         video.status = "processing"
-        # Mark download job as processing (split is next)
         job = db.query(models.Job).filter(models.Job.celery_task_id == self.request.id).first()
         if job:
             job.status = "processing"
         db.commit()
 
-        # Queue audio splitting task
         from .process import split_audio_task
         task = split_audio_task.delay(video.id)
         video.celery_task_id = task.id
         db.commit()
 
-        # The download succeeded, so give this video a fresh retry budget.
         _redis.delete(f"auto_retry:video:{video.id}")
         
     except Exception as e:
         db.rollback()
         
-        # Check for critical errors that require system pause
         error_str = str(e)
         critical_error = False
         pause_reason = ""
 
-        # Bot Detection
         if isinstance(e, BotDetection) or "bot" in error_str.lower() and "detected" in error_str.lower():
             critical_error = True
             pause_reason = "YouTube Bot Detection"
         
-        # SSL / Network blocking
         elif isinstance(e, urllib.error.URLError) and ("_ssl.c" in error_str or "EOF" in error_str):
             critical_error = True
             pause_reason = "SSL/Network Block (Possible IP Ban)"
@@ -201,14 +180,11 @@ def download_video_task(self, video_id: int):
         if critical_error:
             logger.critical(f"CRITICAL ERROR DETECTED: {pause_reason}. Pausing system.")
             try:
-                # Pause all pending videos, and tag them so the auto-retry sweep
-                # never re-queues them and triggers another ban.
                 db.query(models.Video).filter(models.Video.status == "pending").update(
                     {"status": "failed", "error_message": f"System Paused: {pause_reason}"}
                 )
                 db.commit()
                 
-                # Notify Slack immediately
                 slack.notify_slack(
                     f"🛑 *SYSTEM PAUSED AUTOMATICALLY*\n"
                     f"Reason: {pause_reason}\n"
@@ -217,7 +193,6 @@ def download_video_task(self, video_id: int):
                     f"All pending videos have been paused to prevent IP bans."
                 )
                 
-                # Mark current video as failed immediately, do not retry
                 if 'video' in locals() and video:
                      video.status = "failed"
                      video.error_message = f"System Paused: {pause_reason}"
@@ -241,9 +216,6 @@ def download_video_task(self, video_id: int):
                 job.status = "failed"
             db.commit()
             return video.error_message
-        # Re-query inside the error handler if we need to update status, 
-        # or use the already fetched object if expire_on_commit is False.
-        # However, to be extra safe, we ensure the object is still bound.
         if 'video' in locals() and video:
             video.retry_count += 1
             video.error_message = str(e)
@@ -254,7 +226,6 @@ def download_video_task(self, video_id: int):
                 if job:
                     job.status = "failed"
                 
-                # Send Slack notification for final failure
                 slack.notify_slack(
                     f"🚨 *Video Download Failed (Final)*\n"
                     f"Video ID: {video.video_id}\n"
@@ -265,14 +236,11 @@ def download_video_task(self, video_id: int):
             else:
                 activity_log.log_activity(db, f"Download failed (retry {video.retry_count}/3): {str(e)}", video_id=video_id, level="warning")
                 video.status = "pending"
-                # Commit before self.retry() raises Retry, otherwise the pending
-                # status is rolled back and the UI shows a stale state.
                 db.commit()
                 raise self.retry(exc=e, countdown=60 * (2 ** video.retry_count))
             db.commit()
         return str(e)
     finally:
-        # Cleanup source files if download failed significantly
         if 'video' in locals() and video and video.status == "failed":
             try:
                 storage.delete_download_files(video)
@@ -372,7 +340,6 @@ def auto_retry_failed_task(self):
     if not settings_util.get_settings().auto_retry:
         return "Auto retry disabled"
 
-    # Prevent overlapping sweeps if one takes longer than the beat interval
     if not _redis.set("auto_retry:sweep", 1, nx=True, ex=900):
         return "Retry sweep already running"
 

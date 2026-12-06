@@ -71,7 +71,7 @@ const Videos = () => {
             setSortBy(column);
             setSortOrder('asc');
         }
-        setPage(1); // Reset to first page when sorting changes
+        setPage(1);
     };
 
     const renderSortIcon = (column: string) => {

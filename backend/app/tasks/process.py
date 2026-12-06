@@ -39,7 +39,6 @@ def split_audio_task(self, video_id: int):
         
         activity_log.log_activity(db, "Starting audio splitting...", video_id=video_id)
         video.status = "processing"
-        # Clear existing chunks for this video to allow clean re-chunking
         for old_chunk in db.query(models.AudioChunk).filter(models.AudioChunk.video_id == video.id).all():
             if old_chunk.file_path:
                 old_path = paths.resolve(old_chunk.file_path)
@@ -65,7 +64,6 @@ def split_audio_task(self, video_id: int):
         data_dir = os.path.join(base_data_dir, "channels", str(video.channel_id), "videos", str(video.video_id))
         audio_path = os.path.join(data_dir, f"{video.video_id}_audio.wav")
         if not os.path.exists(audio_path):
-            # Check for other extensions (legacy)
             for ext in ['mp4', 'webm', 'm4a', 'mp3']:
                 test_path = os.path.join(data_dir, f"{video.video_id}_audio.{ext}")
                 if os.path.exists(test_path):
@@ -79,10 +77,8 @@ def split_audio_task(self, video_id: int):
             db.commit()
             return "Audio not found"
             
-        # Load persisted settings
         processing_settings = settings_util.get_settings()
         
-        # Get channel_id for hierarchical directory structure
         channel_id = video.channel_id if video.channel_id else None
         
         logger.info(f"Calling audio.split_audio_on_vad for video {video.video_id}")
@@ -94,16 +90,7 @@ def split_audio_task(self, video_id: int):
             **processing_settings.split_kwargs(),
         )
         
-        # Load transcript to align (simplified: for now just placeholder alignment)
-        # transcript_path = os.path.join(data_dir, f"{video.video_id}_transcript.txt")
         transcript_text = ""
-        # logger.info(f"Attempting to load transcript from: {transcript_path}")
-        # if os.path.exists(transcript_path):
-        #     with open(transcript_path, "r", encoding="utf-8") as f:
-        #         transcript_text = f.read()
-        #     logger.info(f"Transcript loaded for video {video.video_id}. Length: {len(transcript_text)} characters.")
-        # else:
-        #     logger.warning(f"Transcript file not found for video {video.video_id} at {transcript_path}. Proceeding without transcript.")
 
         valid_chunks_count = 0
         for c_data in chunks:
@@ -121,8 +108,6 @@ def split_audio_task(self, video_id: int):
             
         activity_log.log_activity(db, f"Audio split into {valid_chunks_count} VAD-verified chunks.", video_id=video_id)
         video.status = "completed"
-        # Mark the download job as completed. There may be several download jobs
-        # for this video after retries; update the current active one, not an old one.
         job = db.query(models.Job).filter(
             models.Job.entity_id == str(video_id),
             models.Job.job_type == "download",
@@ -133,8 +118,6 @@ def split_audio_task(self, video_id: int):
             job.progress = 100
         db.commit()
 
-        # Automatic transcription: queue this video as soon as its chunks exist,
-        # so download -> split -> transcribe runs without manual intervention.
         try:
             if valid_chunks_count and settings_util.get_settings().auto_transcribe:
                 from .transcribe import queue_video_transcription
@@ -146,11 +129,8 @@ def split_audio_task(self, video_id: int):
                         video_id=video_id,
                     )
         except Exception as queue_err:
-            # Never fail chunking because transcription could not be queued;
-            # the periodic auto-transcription sweep will pick the video up.
             logger.warning(f"Could not queue automatic transcription for video {video_id}: {queue_err}")
         
-        # Automated cleanup of source files after successful processing
         try:
             storage.delete_source_audio(video)
             logger.info(f"Automated cleanup: Deleted source files for video {video.video_id}")
@@ -165,12 +145,10 @@ def split_audio_task(self, video_id: int):
             activity_log.log_activity(db, f"Audio splitting failed: {str(e)}", video_id=video_id, level="error")
             video.status = "failed"
             video.error_message = str(e)
-            # Mark the current active download job as failed (not an old retry).
             _fail_active_download_job(db, video_id)
             db.commit()
         return str(e)
     finally:
-        # Final cleanup attempt in finally to ensure it runs even if commit fails
         if 'video' in locals() and video and video.status in ["completed", "failed"]:
             try:
                 storage.delete_source_audio(video)
@@ -203,7 +181,6 @@ def reprocess_long_chunks_task(self):
         settings = settings_util.get_settings()
         max_chunk_len = settings.max_chunk_len
         
-        # Find chunks longer than max_chunk_len + 1s tolerance
         long_chunks = db.query(models.AudioChunk).filter(models.AudioChunk.duration > (max_chunk_len / 1000.0 + 1)).all()
         
         if not long_chunks:
@@ -218,7 +195,6 @@ def reprocess_long_chunks_task(self):
             resolved_old_path = paths.resolve(old_file_path) if old_file_path else None
             
             
-            # Get channel_id for hierarchical directory structure
             channel_id = chunk.video.channel_id if chunk.video.channel_id else None
             
             base_data_dir = paths.data_path()
@@ -242,22 +218,19 @@ def reprocess_long_chunks_task(self):
                 continue
 
             if new_sub_chunks:
-                # Add new sub-chunks
                 for i, c_data in enumerate(new_sub_chunks):
                     new_chunk = models.AudioChunk(
                         chunk_id=c_data["chunk_id"],
                         video_id=chunk.video_id,
                         file_path=c_data["file_path"],
                         duration=c_data["duration"],
-                        start_time=chunk.start_time + c_data["start_time"], # Relative offset
-                        end_time=chunk.start_time + c_data["end_time"],     # Relative offset
+                        start_time=chunk.start_time + c_data["start_time"],
+                        end_time=chunk.start_time + c_data["end_time"],
                         transcript_text=""
                     )
                     db.add(new_chunk)
                 
-                # Mark old chunk for deletion
                 db.delete(chunk)
-                # Remove old file and its transcript sidecar
                 if resolved_old_path and os.path.exists(resolved_old_path):
                     os.remove(resolved_old_path)
                 sidecar = paths.transcript_path(old_file_path) if old_file_path else None
@@ -300,13 +273,11 @@ def refine_vad_task(self, video_id: int):
         for chunk in chunks:
             resolved_path = paths.resolve(chunk.file_path) if chunk.file_path else None
             if not resolved_path or not os.path.exists(resolved_path):
-                # If file missing, remove from DB anyway
                 db.delete(chunk)
                 continue
                 
             is_valid = audio.validate_speech(resolved_path)
             if not is_valid:
-                # Remove file, sidecar and DB entry
                 try:
                     os.remove(resolved_path)
                 except Exception:

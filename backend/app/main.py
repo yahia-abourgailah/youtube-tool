@@ -12,7 +12,6 @@ from .utils import logging as activity_log
 import os
 import logging
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -21,9 +20,6 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Egyptian ASR Dataset Builder")
 
-# Schema changes are managed by Alembic (see backend/migrations and README).
-# The app no longer calls create_all(), which silently skipped new columns on
-# existing databases.
 
 _origins = [
     origin.strip()
@@ -37,7 +33,6 @@ _allow_all_origins = "*" in _origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _allow_all_origins else _origins,
-    # Credentials cannot be combined with a wildcard origin.
     allow_credentials=not _allow_all_origins,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -99,7 +94,6 @@ def get_stats(db: Session = Depends(database.get_db)):
     failed_videos = db.query(models.Video).filter(models.Video.status == "failed").count()
     total_chunks = db.query(models.AudioChunk).count()
     
-    # Calculate total duration
     total_duration = db.query(models.func.sum(models.AudioChunk.duration)).scalar() or 0
     
     return {

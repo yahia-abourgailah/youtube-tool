@@ -150,7 +150,6 @@ button {
   letter-spacing: 0.05em;
 }
 
-/* Hamburger toggle – hidden on desktop */
 .sidebar-toggle {
   display: none;
   position: fixed;
@@ -165,7 +164,6 @@ button {
   cursor: pointer;
 }
 
-/* Overlay behind sidebar on mobile */
 .sidebar-overlay {
   display: none;
 }
