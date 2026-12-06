@@ -4,6 +4,7 @@ Tests that need the full backend stack skip themselves when it is not installed.
 """
 
 import importlib
+import json
 import os
 import sys
 
@@ -712,3 +713,20 @@ def test_channel_transcription_logs_are_tagged_with_the_channel(transcribe, db, 
     messages = [log.message for log in db.query(models.ActivityLog).filter_by(channel_id=3)]
     assert any(m.startswith("Starting transcription") for m in messages)
     assert any(m.startswith("Transcription completed") for m in messages)
+
+
+def test_failed_settings_save_keeps_the_previous_file(monkeypatch, tmp_path):
+    _settings_module()
+    from app.utils import settings as settings_util
+
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(settings_util, "SETTINGS_PATH", str(path))
+
+    settings_util.save_settings({"max_chunk_len": 12000})
+    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+
+    with pytest.raises(TypeError):
+        settings_util.save_settings({"max_chunk_len": object()})
+
+    assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
+    assert [entry.name for entry in tmp_path.iterdir()] == ["settings.json"]
