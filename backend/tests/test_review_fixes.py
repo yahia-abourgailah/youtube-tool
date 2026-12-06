@@ -4,6 +4,7 @@ Tests that need the full backend stack skip themselves when it is not installed.
 """
 
 import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -730,3 +731,22 @@ def test_failed_settings_save_keeps_the_previous_file(monkeypatch, tmp_path):
 
     assert json.loads(path.read_text()) == {"max_chunk_len": 12000}
     assert [entry.name for entry in tmp_path.iterdir()] == ["settings.json"]
+
+
+def test_query_index_migration_matches_the_models():
+    pytest.importorskip("alembic")
+    pytest.importorskip("sqlalchemy")
+    from app import models
+
+    migration_path = os.path.join(BACKEND_ROOT, "migrations", "versions", "f4a5b6c7d8e9_query_indexes.py")
+    spec = importlib.util.spec_from_file_location("query_indexes_migration", migration_path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    declared = {
+        (index.name, table.name, tuple(column.name for column in index.columns))
+        for table in models.Base.metadata.tables.values()
+        for index in table.indexes
+        if index.name.startswith("idx_")
+    }
+    assert declared == {(name, table, tuple(columns)) for name, table, columns in migration.INDEXES}
