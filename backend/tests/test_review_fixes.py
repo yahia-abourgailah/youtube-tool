@@ -422,14 +422,14 @@ def test_unauthorized_response_keeps_cors_headers_and_params_are_bounded():
 
     client = TestClient(app)
     origin = "http://localhost:5173"
-    denied = client.get("/api/videos/", headers={"Origin": origin})
+    denied = client.get("/api/v1/videos/", headers={"Origin": origin})
     assert denied.status_code == 401
     assert denied.headers.get("access-control-allow-origin") == origin
 
     app.dependency_overrides[auth.current_user] = lambda: models.User(id=1, role="admin", is_active=True)
     try:
-        assert client.get("/api/qa/report?sample_limit=-1").status_code == 422
-        assert client.post("/api/logs/prune?days=99999999").status_code == 422
+        assert client.get("/api/v1/qa/report?sample_limit=-1").status_code == 422
+        assert client.post("/api/v1/logs/prune?days=99999999").status_code == 422
     finally:
         app.dependency_overrides.clear()
 

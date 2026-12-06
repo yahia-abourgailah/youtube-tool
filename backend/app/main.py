@@ -61,19 +61,20 @@ def invalid_database_value(request: Request, exc: DataError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": "Value out of range or invalid for the database"})
 
 
+API_PREFIX = "/api/v1"
 PROTECTED = [Depends(auth.require_access)]
 
-app.include_router(auth_api.router, prefix="/api/auth", tags=["auth"])
-app.include_router(users.router, prefix="/api/users", tags=["users"], dependencies=PROTECTED)
-app.include_router(channels.router, prefix="/api/channels", tags=["channels"], dependencies=PROTECTED)
-app.include_router(videos.router, prefix="/api/videos", tags=["videos"], dependencies=PROTECTED)
-app.include_router(chunks.router, prefix="/api/chunks", tags=["chunks"], dependencies=PROTECTED)
-app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"], dependencies=PROTECTED)
-app.include_router(export.router, prefix="/api/export", tags=["export"], dependencies=PROTECTED)
-app.include_router(logs.router, prefix="/api/logs", tags=["logs"], dependencies=PROTECTED)
-app.include_router(settings.router, prefix="/api/settings", tags=["settings"], dependencies=PROTECTED)
-app.include_router(transcribe.router, prefix="/api/transcribe", tags=["transcribe"], dependencies=PROTECTED)
-app.include_router(qa.router, prefix="/api/qa", tags=["qa"], dependencies=PROTECTED)
+app.include_router(auth_api.router, prefix=f"{API_PREFIX}/auth", tags=["auth"])
+app.include_router(users.router, prefix=f"{API_PREFIX}/users", tags=["users"], dependencies=PROTECTED)
+app.include_router(channels.router, prefix=f"{API_PREFIX}/channels", tags=["channels"], dependencies=PROTECTED)
+app.include_router(videos.router, prefix=f"{API_PREFIX}/videos", tags=["videos"], dependencies=PROTECTED)
+app.include_router(chunks.router, prefix=f"{API_PREFIX}/chunks", tags=["chunks"], dependencies=PROTECTED)
+app.include_router(jobs.router, prefix=f"{API_PREFIX}/jobs", tags=["jobs"], dependencies=PROTECTED)
+app.include_router(export.router, prefix=f"{API_PREFIX}/export", tags=["export"], dependencies=PROTECTED)
+app.include_router(logs.router, prefix=f"{API_PREFIX}/logs", tags=["logs"], dependencies=PROTECTED)
+app.include_router(settings.router, prefix=f"{API_PREFIX}/settings", tags=["settings"], dependencies=PROTECTED)
+app.include_router(transcribe.router, prefix=f"{API_PREFIX}/transcribe", tags=["transcribe"], dependencies=PROTECTED)
+app.include_router(qa.router, prefix=f"{API_PREFIX}/qa", tags=["qa"], dependencies=PROTECTED)
 
 @app.get("/")
 async def root():
@@ -84,7 +85,7 @@ def health(db: Session = Depends(database.get_db)):
     db.execute(text("SELECT 1"))
     return {"status": "ok"}
 
-@app.get("/api/stats", dependencies=[Depends(auth.require_access)])
+@app.get(f"{API_PREFIX}/stats", dependencies=[Depends(auth.require_access)])
 def get_stats(db: Session = Depends(database.get_db)):
     total_videos = db.query(models.Video).count()
     processed_videos = db.query(models.Video).filter(models.Video.status == "completed").count()

@@ -237,10 +237,10 @@ const Export = () => {
                         Generate the dataset locally and download the Parquet files (plus manifest).
                         A HuggingFace token is only needed to also push to the Hub.
                     </p>
-                    <button onClick={() => downloadFile('/api/export/download')} className="btn btn-primary" style={{ width: 'fit-content' }}>
+                    <button onClick={() => downloadFile('/export/download')} className="btn btn-primary" style={{ width: 'fit-content' }}>
                         <Download size={18} /> Download Dataset
                     </button>
-                    <button onClick={() => downloadFile('/api/export/csv')} className="btn" style={{ width: 'fit-content', marginTop: '0.5rem' }}>
+                    <button onClick={() => downloadFile('/export/csv')} className="btn" style={{ width: 'fit-content', marginTop: '0.5rem' }}>
                         <Download size={18} /> Download Transcripts CSV
                     </button>
                 </div>

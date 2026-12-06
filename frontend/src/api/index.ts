@@ -1,5 +1,6 @@
 import axios from 'axios';
 
+const API_BASE = '/api/v1';
 const UNAUTHORIZED = 401;
 const FORBIDDEN = 403;
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
@@ -215,7 +216,7 @@ export interface TasksStarted extends Message {
 }
 
 const api = axios.create({
-    baseURL: '/api',
+    baseURL: API_BASE,
 });
 
 api.interceptors.response.use(undefined, (error) => {
@@ -241,10 +242,10 @@ export const errorMessage = (error: unknown, fallback = 'Request failed'): strin
 export const errorDetail = (error: unknown): string =>
     errorMessage(error, error instanceof Error ? error.message : 'Request failed');
 
-export const chunkAudioUrl = (chunkId: string, duration: number) => `/api/chunks/${chunkId}/audio?d=${duration}`;
+export const chunkAudioUrl = (chunkId: string, duration: number) => `${API_BASE}/chunks/${chunkId}/audio?d=${duration}`;
 
 export const downloadFile = (path: string) => {
-    window.location.assign(path);
+    window.location.assign(`${API_BASE}${path}`);
 };
 
 export const login = (email: string, password: string) =>
