@@ -750,3 +750,38 @@ def test_query_index_migration_matches_the_models():
         if index.name.startswith("idx_")
     }
     assert declared == {(name, table, tuple(columns)) for name, table, columns in migration.INDEXES}
+
+
+def test_source_cleanup_helpers_each_remove_only_their_own_files(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from app.utils import paths, storage
+
+    monkeypatch.setattr(paths, "data_path", lambda: str(tmp_path))
+    video = SimpleNamespace(channel_id=1, video_id="abc")
+    video_directory = tmp_path / "channels" / "1" / "videos" / "abc"
+    video_directory.mkdir(parents=True)
+    kept_chunk = video_directory / "abc_chunk_0001.wav"
+
+    def fill() -> None:
+        kept_chunk.write_text("chunk")
+        for suffix in storage.DOWNLOAD_SUFFIXES:
+            (video_directory / f"abc{suffix}").write_text("x")
+            (tmp_path / f"abc{suffix}").write_text("x")
+
+    def remaining(directory) -> set[str]:
+        return {entry.name for entry in directory.iterdir() if entry.is_file()}
+
+    fill()
+    assert storage.delete_source_audio(video) == len(storage.SOURCE_AUDIO_SUFFIXES)
+    assert remaining(video_directory) == {"abc_chunk_0001.wav", "abc_transcript.txt", "abc_metadata.json"}
+    assert len(remaining(tmp_path)) == len(storage.DOWNLOAD_SUFFIXES)
+
+    fill()
+    assert storage.delete_download_files(video) == len(storage.DOWNLOAD_SUFFIXES)
+    assert remaining(video_directory) == {"abc_chunk_0001.wav"}
+
+    fill()
+    assert storage.cleanup_video_sources(video) == 2 * len(storage.SOURCE_SUFFIXES)
+    assert remaining(video_directory) == {"abc_chunk_0001.wav", "abc_metadata.json"}
+    assert remaining(tmp_path) == {"abc_metadata.json"}

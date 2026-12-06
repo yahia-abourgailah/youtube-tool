@@ -5,7 +5,7 @@ import redis
 from sqlalchemy import or_, and_, func
 from ..celery_app import celery_app
 from .. import models, database
-from ..utils import youtube, logging as activity_log, slack, settings as settings_util, paths
+from ..utils import youtube, logging as activity_log, slack, settings as settings_util, paths, storage
 import logging
 import urllib.error
 from pytubefix.exceptions import VideoUnavailable, BotDetection
@@ -275,21 +275,7 @@ def download_video_task(self, video_id: int):
         # Cleanup source files if download failed significantly
         if 'video' in locals() and video and video.status == "failed":
             try:
-                patterns = [
-                    f"{video.video_id}_audio.wav",
-                    f"{video.video_id}_audio.mp4",
-                    f"{video.video_id}_audio.webm",
-                    f"{video.video_id}_audio.m4a",
-                    f"{video.video_id}_audio.mp3",
-                    f"{video.video_id}_transcript.txt",
-                    f"{video.video_id}_metadata.json"
-                ]
-                base_data_dir = paths.data_path()
-                data_dir = os.path.join(base_data_dir, "channels", str(video.channel_id), "videos", str(video.video_id))
-                for pattern in patterns:
-                    file_path = os.path.join(data_dir, pattern)
-                    if os.path.exists(file_path):
-                        os.remove(file_path)
+                storage.delete_download_files(video)
             except Exception:
                 pass
         db.close()
