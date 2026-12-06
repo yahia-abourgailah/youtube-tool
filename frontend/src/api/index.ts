@@ -1,7 +1,9 @@
 import axios from 'axios';
 
 const UNAUTHORIZED = 401;
+const FORBIDDEN = 403;
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
+export const FORBIDDEN_EVENT = 'auth:forbidden';
 
 export type Role = 'viewer' | 'operator' | 'admin';
 
@@ -28,6 +30,9 @@ api.interceptors.response.use(undefined, (error) => {
     const isLoginAttempt = error.config?.url === '/auth/login';
     if (error.response?.status === UNAUTHORIZED && !isLoginAttempt) {
         window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    }
+    if (error.response?.status === FORBIDDEN) {
+        window.dispatchEvent(new Event(FORBIDDEN_EVENT));
     }
     return Promise.reject(error);
 });

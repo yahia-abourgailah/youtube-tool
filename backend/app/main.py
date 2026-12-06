@@ -55,9 +55,10 @@ def _record_change(user_id: int, email: str, description: str) -> None:
 async def audit_changes(request: Request, call_next):
     """Record every successful change in the activity log, with the user who made it."""
     response = await call_next(request)
-    user = getattr(request.state, "user", None)
-    if user is not None and request.method not in auth.READ_METHODS and response.status_code < 400:
-        await run_in_threadpool(_record_change, user.id, user.email, f"{request.method} {request.url.path}")
+    audit_user = getattr(request.state, "audit_user", None)
+    if audit_user is not None and request.method not in auth.READ_METHODS and response.status_code < 400:
+        user_id, email = audit_user
+        await run_in_threadpool(_record_change, user_id, email, f"{request.method} {request.url.path}")
     return response
 
 

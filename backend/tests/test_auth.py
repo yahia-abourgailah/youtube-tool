@@ -40,7 +40,8 @@ class FakeRedis:
         self.values[key] = int(self.values.get(key, 0)) + 1
         return self.values[key]
 
-    def expire(self, key, seconds):
+    def expire(self, key, seconds, nx=False):
+        self.expired = getattr(self, "expired", []) + [key]
         return True
 
     def delete(self, *keys):
@@ -367,3 +368,45 @@ def test_successful_changes_are_recorded_with_the_user_who_made_them(stack, monk
     assert all(log["user_id"] is None for log in viewer.get("/api/logs/").json())
     admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
     assert f"{OPERATOR_EMAIL}: POST /api/videos/2/retry" in [log["message"] for log in admin.get("/api/logs/").json()]
+
+
+def test_a_change_after_a_rollback_is_still_answered_and_audited(stack, monkeypatch):
+    from app import models
+    from app.tasks import download
+
+    monkeypatch.setattr(download.process_channel_task, "apply_async", lambda *a, **k: None)
+    operator, _ = _login(stack, OPERATOR_EMAIL, OPERATOR_PASSWORD)
+
+    upload = b"https://example.com/c3\nhttps://example.com/new\n"
+    response = operator.post("/api/channels/upload", files={"file": ("channels.txt", upload)})
+
+    assert response.status_code == 200
+    with stack[1]() as db:
+        messages = [log.message for log in db.query(models.ActivityLog)]
+    assert f"{OPERATOR_EMAIL}: POST /api/channels/upload" in messages
+
+
+def test_sessions_are_never_extended_beyond_their_lifetime(stack):
+    viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
+    for _ in range(3):
+        assert viewer.get("/api/auth/me").status_code == 200
+    assert not any(key.startswith("session:") for key in getattr(stack[2], "expired", []))
+
+
+def test_an_admin_resetting_their_own_password_stays_signed_in(stack):
+    admin, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
+    other_device, _ = _login(stack, ADMIN_EMAIL, ADMIN_PASSWORD)
+
+    assert admin.patch(f"/api/users/{_user_id(stack, ADMIN_EMAIL)}", json={"password": "own-new-pass-1"}).status_code == 200
+    assert admin.get("/api/auth/me").status_code == 200
+    assert other_device.get("/api/auth/me").status_code == 401
+
+
+def test_an_unknown_role_in_the_database_is_refused_not_a_crash(stack):
+    from app import models
+
+    viewer, _ = _login(stack, VIEWER_EMAIL, VIEWER_PASSWORD)
+    with stack[1]() as db:
+        db.query(models.User).filter_by(email=VIEWER_EMAIL).one().role = "owner"
+        db.commit()
+    assert viewer.get("/api/videos/").status_code == 403

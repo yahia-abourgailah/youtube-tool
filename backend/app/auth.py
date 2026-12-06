@@ -2,6 +2,7 @@
 
 A session is an opaque random token in an HttpOnly cookie. Redis stores only
 its SHA-256 hash, mapped to the user id, so a Redis dump cannot be replayed.
+A session lasts SESSION_TTL_HOURS from sign-in and is never extended.
 The user row is re-read on every request: deactivating a user or changing
 their role takes effect immediately.
 
@@ -109,20 +110,26 @@ def revoke_sessions(user_id: int) -> None:
 
 
 def current_user(request: Request, db: Session = Depends(database.get_db)) -> models.User:
-    """The logged-in, active user; 401 otherwise. Also stored on ``request.state.user``."""
+    """The logged-in, active user; 401 otherwise.
+
+    Also stores ``(id, email)`` on ``request.state.audit_user`` as plain values, which
+    stay readable after the route's session is rolled back or closed.
+    """
     token = request.cookies.get(SESSION_COOKIE)
     user_id = _redis.get(_session_key(token)) if token else None
     user = db.get(models.User, int(user_id)) if user_id is not None else None
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Not logged in")
-    _redis.expire(_session_key(token), SESSION_TTL_SECONDS)
-    _redis.expire(_user_sessions_key(user.id), SESSION_TTL_SECONDS)
-    request.state.user = user
+    request.state.audit_user = (user.id, user.email)
     return user
 
 
 def has_role(user: models.User, minimum: Role) -> bool:
-    return ROLE_RANK[Role(user.role)] >= ROLE_RANK[minimum]
+    """False for a role string this version does not know, never an error."""
+    try:
+        return ROLE_RANK[Role(user.role)] >= ROLE_RANK[minimum]
+    except ValueError:
+        return False
 
 
 def require_role(minimum: Role) -> Callable[..., models.User]:
@@ -142,8 +149,7 @@ def require_access(request: Request, user: models.User = Depends(current_user)) 
     return user
 
 
-def active_admin_count(db: Session, excluding: Optional[int] = None) -> int:
-    query = db.query(models.User).filter(models.User.role == Role.ADMIN.value, models.User.is_active.is_(True))
-    if excluding is not None:
-        query = query.filter(models.User.id != excluding)
-    return query.count()
+def lock_active_admins(db: Session) -> list[int]:
+    """Ids of active admins, row-locked until commit so concurrent demotions cannot both pass the last-admin check."""
+    query = db.query(models.User.id).filter(models.User.role == Role.ADMIN.value, models.User.is_active.is_(True))
+    return [row.id for row in query.with_for_update().all()]
