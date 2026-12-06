@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { triggerTranscription, transcribeAllUntranscribed, getJobs, getChannels, getVideos, getSettings } from '../api';
 import { Mic, CheckCircle, RefreshCw, Layers, Film, Search, Zap } from 'lucide-react';
+import { useAuth } from '../useAuth';
 
 type Mode = 'channel' | 'video';
 
 const Transcription = () => {
+    const { can } = useAuth();
     const [jobs, setJobs] = useState<any[]>([]);
     const [channels, setChannels] = useState<any[]>([]);
     const [selectedChannels, setSelectedChannels] = useState<number[]>([]);
@@ -124,7 +126,8 @@ const Transcription = () => {
                 <h2 style={{ margin: 0 }}>Transcription</h2>
                 <button
                     className="btn btn-primary"
-                    disabled={loading}
+                    disabled={loading || !can('operator')}
+                    title={can('operator') ? undefined : 'Requires the operator role'}
                     onClick={async () => {
                         setLoading(true);
                         try {
@@ -293,7 +296,7 @@ const Transcription = () => {
                             />
                             Force Retranscribe (Overwrite existing)
                         </label>
-                        <button className="btn btn-primary" onClick={handleTranscribe} disabled={isDisabled}>
+                        <button className="btn btn-primary" onClick={handleTranscribe} disabled={isDisabled || !can('operator')} title={can('operator') ? undefined : 'Requires the operator role'}>
                             {loading ? <RefreshCw size={18} className="spin" /> : <Mic size={18} />}
                             Start Transcription
                         </button>

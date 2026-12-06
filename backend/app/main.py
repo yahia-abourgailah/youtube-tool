@@ -1,12 +1,14 @@
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from . import models, database
-from .api import channels, videos, chunks, jobs, export, logs, settings, transcribe, qa
-from .security import APIKeyMiddleware, configured_api_key, signed_url
+from .api import auth as auth_api, channels, videos, chunks, jobs, export, logs, settings, transcribe, qa, users
+from . import auth
+from .utils import logging as activity_log
 import os
 import logging
 
@@ -32,7 +34,6 @@ _origins = [
 ]
 _allow_all_origins = "*" in _origins
 
-app.add_middleware(APIKeyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _allow_all_origins else _origins,
@@ -42,7 +43,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include routers
+def _record_change(user_id: int, email: str, description: str) -> None:
+    try:
+        with database.SessionLocal() as db:
+            activity_log.log_activity(db, f"{email}: {description}", user_id=user_id)
+    except Exception as exc:
+        logger.error(f"Could not record audit entry for {email} ({description}): {exc}")
+
+
+@app.middleware("http")
+async def audit_changes(request: Request, call_next):
+    """Record every successful change in the activity log, with the user who made it."""
+    response = await call_next(request)
+    audit_user = getattr(request.state, "audit_user", None)
+    if audit_user is not None and request.method not in auth.READ_METHODS and response.status_code < 400:
+        user_id, email = audit_user
+        await run_in_threadpool(_record_change, user_id, email, f"{request.method} {request.url.path}")
+    return response
+
+
 @app.exception_handler(DataError)
 def invalid_database_value(request: Request, exc: DataError) -> JSONResponse:
     """Values the database rejects (e.g. ids beyond its integer range) are client errors."""
@@ -50,15 +69,19 @@ def invalid_database_value(request: Request, exc: DataError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": "Value out of range or invalid for the database"})
 
 
-app.include_router(channels.router, prefix="/api/channels", tags=["channels"])
-app.include_router(videos.router, prefix="/api/videos", tags=["videos"])
-app.include_router(chunks.router, prefix="/api/chunks", tags=["chunks"])
-app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
-app.include_router(export.router, prefix="/api/export", tags=["export"])
-app.include_router(logs.router, prefix="/api/logs", tags=["logs"])
-app.include_router(settings.router, prefix="/api/settings", tags=["settings"])
-app.include_router(transcribe.router, prefix="/api/transcribe", tags=["transcribe"])
-app.include_router(qa.router, prefix="/api/qa", tags=["qa"])
+PROTECTED = [Depends(auth.require_access)]
+
+app.include_router(auth_api.router, prefix="/api/auth", tags=["auth"])
+app.include_router(users.router, prefix="/api/users", tags=["users"], dependencies=PROTECTED)
+app.include_router(channels.router, prefix="/api/channels", tags=["channels"], dependencies=PROTECTED)
+app.include_router(videos.router, prefix="/api/videos", tags=["videos"], dependencies=PROTECTED)
+app.include_router(chunks.router, prefix="/api/chunks", tags=["chunks"], dependencies=PROTECTED)
+app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"], dependencies=PROTECTED)
+app.include_router(export.router, prefix="/api/export", tags=["export"], dependencies=PROTECTED)
+app.include_router(logs.router, prefix="/api/logs", tags=["logs"], dependencies=PROTECTED)
+app.include_router(settings.router, prefix="/api/settings", tags=["settings"], dependencies=PROTECTED)
+app.include_router(transcribe.router, prefix="/api/transcribe", tags=["transcribe"], dependencies=PROTECTED)
+app.include_router(qa.router, prefix="/api/qa", tags=["qa"], dependencies=PROTECTED)
 
 @app.get("/")
 async def root():
@@ -69,18 +92,7 @@ def health(db: Session = Depends(database.get_db)):
     db.execute(text("SELECT 1"))
     return {"status": "ok"}
 
-@app.get("/api/signed-url")
-def get_signed_url(path: str):
-    """Short-lived URL for audio players and downloads, which cannot send the API key header."""
-    api_key = configured_api_key()
-    if not api_key:
-        return {"url": path}
-    try:
-        return {"url": signed_url(path, api_key)}
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-@app.get("/api/stats")
+@app.get("/api/stats", dependencies=[Depends(auth.require_access)])
 def get_stats(db: Session = Depends(database.get_db)):
     total_videos = db.query(models.Video).count()
     processed_videos = db.query(models.Video).filter(models.Video.status == "completed").count()

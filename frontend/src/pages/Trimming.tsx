@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { getChunks, signedUrl } from '../api';
+import { getChunks, chunkAudioUrl } from '../api';
 import { Play, Pause, Search, Scissors, ChevronLeft, ChevronRight } from 'lucide-react';
 import WaveformTrimmer from '../components/WaveformTrimmer';
 
@@ -62,7 +62,7 @@ const Trimming = () => {
             audioRef.current = null;
         }
         const chunk = chunks.find(c => c.chunk_id === id);
-        const audio = new Audio(await signedUrl(`/api/chunks/${id}/audio?d=${chunk?.duration || 0}`));
+        const audio = new Audio(chunkAudioUrl(id, chunk?.duration || 0));
         audioRef.current = audio;
         setPlayingId(id);
         audio.play();

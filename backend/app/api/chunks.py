@@ -5,13 +5,15 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from .. import models, schemas, database
 from ..utils import paths, storage
+from .. import auth
+from ..roles import Role
 import os
 
 from ..tasks.process import reprocess_long_chunks_task
 
 router = APIRouter()
 
-@router.post("/reprocess-lengthy")
+@router.post("/reprocess-lengthy", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def trigger_reprocess_lengthy(db: Session = Depends(database.get_db)):
     job = models.Job(job_type="maintenance", entity_id="chunk_refinement", status="pending")
     db.add(job)
@@ -118,7 +120,7 @@ def _write_transcript_sidecar(file_path: str, text: str):
         pass
 
 
-@router.delete("/{chunk_id}")
+@router.delete("/{chunk_id}", dependencies=[Depends(auth.require_role(Role.ADMIN))])
 def delete_chunk(chunk_id: str, db: Session = Depends(database.get_db)):
     chunk = db.query(models.AudioChunk).filter(models.AudioChunk.chunk_id == chunk_id).first()
     if not chunk:

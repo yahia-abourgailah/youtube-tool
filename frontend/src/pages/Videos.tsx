@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getVideos, retryVideo, stopVideoTask, resetVideo, retryAllVideos, retryFailedVideos, cleanupStorage, getVideoLogs, refineVideoVad, getSettings, deleteVideo } from '../api';
 import { RefreshCw, AlertCircle, CheckCircle, Clock, Square, RotateCcw, Play, Trash2, Filter, X, Mic } from 'lucide-react';
+import { useAuth } from '../useAuth';
 
 interface Video {
     id: number;
@@ -17,6 +18,7 @@ interface Video {
 }
 
 const Videos = () => {
+    const { can } = useAuth();
     const [videos, setVideos] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [page, setPage] = useState(1);
@@ -254,13 +256,13 @@ const Videos = () => {
                             <option value="failed">Failed</option>
                         </select>
                     </div>
-                    <button className="btn" onClick={handleCleanup} style={{ color: 'var(--error)', background: 'var(--bg-accent)', border: '1px solid var(--border)' }}>
+                    {can('admin') && <button className="btn" onClick={handleCleanup} style={{ color: 'var(--error)', background: 'var(--bg-accent)', border: '1px solid var(--border)' }}>
                         <Trash2 size={18} style={{ marginRight: '0.5rem' }} /> Cleanup Storage
-                    </button>
-                    <button className="btn" onClick={handleRetryFailed} style={{ background: 'var(--bg-accent)', border: '1px solid var(--border)' }}>
+                    </button>}
+                    <button className="btn" onClick={handleRetryFailed} disabled={!can('operator')} title={can('operator') ? undefined : 'Requires the operator role'} style={{ background: 'var(--bg-accent)', border: '1px solid var(--border)' }}>
                         <Play size={18} style={{ marginRight: '0.5rem' }} /> Retry Failed/Pending
                     </button>
-                    <button className="btn btn-primary" onClick={handleRetryAll}>
+                    <button className="btn btn-primary" onClick={handleRetryAll} disabled={!can('operator')} title={can('operator') ? undefined : 'Requires the operator role'}>
                         <RefreshCw size={18} style={{ marginRight: '0.5rem' }} /> Rerun All
                     </button>
                 </div>
@@ -319,7 +321,7 @@ const Videos = () => {
                                     </td>
                                     <td>
                                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                            {(video.status === 'processing' || video.status === 'downloading') ? (
+                                            {!can('operator') ? null : (video.status === 'processing' || video.status === 'downloading') ? (
                                                 <button className="btn" style={{ padding: '0.3rem', color: 'var(--danger)' }} onClick={() => handleStop(video.id)} title="Stop">
                                                     <Square size={16} />
                                                 </button>
@@ -329,13 +331,13 @@ const Videos = () => {
                                                 </button>
                                             ) : null}
 
-                                            {(video.status === 'completed' || video.status === 'failed') && (
+                                            {(video.status === 'completed' ? can('admin') : video.status === 'failed' && can('operator')) && (
                                                 <button className="btn" style={{ padding: '0.3rem' }} onClick={() => handleReset(video.id, video.status === 'completed')} title="Reset">
                                                     <RotateCcw size={16} />
                                                 </button>
                                             )}
 
-                                            {video.status === 'completed' && (
+                                            {video.status === 'completed' && can('admin') && (
                                                 <button className="btn" style={{ padding: '0.3rem', color: 'var(--text-primary)' }} onClick={() => handleRefineVad(video.id)} title="Refine VAD (Remove Noise Chunks)">
                                                     <Mic size={16} />
                                                 </button>
@@ -345,9 +347,9 @@ const Videos = () => {
                                                 <AlertCircle size={16} />
                                             </button>
 
-                                            <button className="btn" style={{ padding: '0.3rem', color: 'var(--danger)' }} title="Delete video" onClick={() => handleDelete(video.id, video.title)}>
+                                            {can('admin') && <button className="btn" style={{ padding: '0.3rem', color: 'var(--danger)' }} title="Delete video" onClick={() => handleDelete(video.id, video.title)}>
                                                 <Trash2 size={16} />
-                                            </button>
+                                            </button>}
                                         </div>
                                     </td>
                                 </tr>

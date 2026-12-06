@@ -42,7 +42,7 @@ A web application for creating large-scale Egyptian Arabic ASR datasets from You
    - `ASR_ENDPOINT`, `ASR_API_KEY`, `ASR_API_SECRET`: external transcription service.
    - `HF_TOKEN`: only needed to push exports to the Hub.
    - `SLACK_WEBHOOK_URL`: optional notifications.
-   - `API_KEY`: optional; when set, every API call must send `X-API-Key`. The web UI asks for the key in the browser and keeps it in local storage; it is never built into the frontend.
+   - `SESSION_COOKIE_SECURE`: set to `true` when the UI is served over HTTPS. Users log in with email and password; see **Users and roles** below.
    - `CORS_ORIGINS`: comma-separated frontend origins.
 4. Start the application:
    ```bash
@@ -125,6 +125,25 @@ If you prefer to run the application without Docker, follow these steps:
    ```bash
    npm run dev
    ```
+
+## Users and roles
+Everyone signs in with email and password. Sessions last `SESSION_TTL_HOURS`
+(default 12) and live in Redis.
+
+| Role | Can |
+|------|-----|
+| viewer | read everything: dashboard, videos, chunks, logs, QA, settings |
+| operator | also add channels, retry/stop/transcribe, edit and trim transcripts, export |
+| admin | also delete videos/channels/chunks, prune files and logs, reset completed videos, change settings, manage users |
+
+Create the first admin (also resets an admin's password if you get locked out):
+
+```bash
+docker compose exec app python -m app.cli create-admin you@example.com
+```
+
+Admins add more users and change roles under **Users** in the UI. There is
+no password-reset email; an admin sets a new password instead.
 
 ## Project Structure
 - `backend/`: FastAPI application, Celery tasks, Alembic migrations and the external ASR client.

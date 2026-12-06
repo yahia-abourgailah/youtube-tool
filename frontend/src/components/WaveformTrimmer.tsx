@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.esm.js';
-import { trimChunk, signedUrl } from '../api';
+import { trimChunk, chunkAudioUrl } from '../api';
 import { Play, Save, X } from 'lucide-react';
+import { useAuth } from '../useAuth';
 
 interface WaveformTrimmerProps {
     chunkId: string;
@@ -12,6 +13,7 @@ interface WaveformTrimmerProps {
 }
 
 const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimmerProps) => {
+    const { can } = useAuth();
     const containerRef = useRef<HTMLDivElement>(null);
     const wsRef = useRef<WaveSurfer | null>(null);
     const regionRef = useRef<Region | null>(null);
@@ -45,10 +47,7 @@ const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimme
 
         wsRef.current = ws;
 
-        let cancelled = false;
-        signedUrl(`/api/chunks/${chunkId}/audio?d=${duration}`).then((url) => {
-            if (!cancelled) ws.load(url);
-        });
+        ws.load(chunkAudioUrl(chunkId, duration));
 
         ws.on('ready', () => {
             setReady(true);
@@ -73,7 +72,6 @@ const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimme
         });
 
         return () => {
-            cancelled = true;
             ws.destroy();
             wsRef.current = null;
             regionRef.current = null;
@@ -138,7 +136,8 @@ const WaveformTrimmer = ({ chunkId, duration, onSave, onCancel }: WaveformTrimme
                 <button
                     className="btn btn-primary"
                     onClick={handleSave}
-                    disabled={!ready || saving}
+                    disabled={!ready || saving || !can('operator')}
+                    title={can('operator') ? undefined : 'Requires the operator role'}
                     style={{ padding: '0.3rem 0.7rem', fontSize: '0.8rem' }}
                 >
                     <Save size={14} /> {saving ? 'Saving...' : 'Save Trim'}
